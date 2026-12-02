@@ -33,6 +33,7 @@ from app.presentation.websockets.panel_ws import router as panel_ws_router
 from app.presentation.api.integration import router as integration_router
 from app.presentation.api.router import api_router
 from app.presentation.api.webhooks import router as webhooks_router
+from app.presentation.api.meta_webhooks import router as meta_webhooks_router
 from app.presentation.api.chatwoot_webhooks import router as chatwoot_webhooks_router
 from app.config import settings, ALLOWED_DEEPSEEK_MODEL
 from app.infrastructure.persistence.database import SessionLocal
@@ -71,7 +72,11 @@ def _ensure_webhooks_for_connected_sessions() -> None:
                 .filter(Tenant.whatsapp_status == WhatsAppStatus.CONNECTED.value)
                 .all()
             )
+            from app.application.whatsapp.meta_cloud_service import is_meta_session
+
             for tenant, session in rows:
+                if is_meta_session(session):
+                    continue
                 ensure_evolution_webhook(session, tenant.id)
     except Exception:
         pass
@@ -215,6 +220,7 @@ async def unhandled_error(request: Request, exc: Exception):
 app.include_router(api_router)
 app.include_router(integration_router)
 app.include_router(webhooks_router)
+app.include_router(meta_webhooks_router)
 app.include_router(chatwoot_webhooks_router)
 app.include_router(panel_ws_router)
 

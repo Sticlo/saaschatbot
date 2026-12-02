@@ -310,6 +310,9 @@ def detect_silent_drops(db: Session, *, force: bool = False) -> int:
     marked = 0
     unreachable = 0
     for tenant, session in rows:
+        # Meta Cloud API no tiene instancia en el gateway: su caída llega por webhook y el watchdog de Meta.
+        if str(getattr(session, "provider", "") or "").strip().lower() == "meta":
+            continue
         closed = _gateway_says_closed(session)
         strikes_key = tenant_cache_key(str(tenant.id), "wa_close_strikes")
         if closed is None:

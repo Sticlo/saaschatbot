@@ -28,6 +28,8 @@ ALERT_REPEAT_SECONDS = 24 * 3600
 SWEEP_INTERVAL_SECONDS = 60
 MAX_NAMES_IN_ALERT = 5
 MAX_ALERT_RECIPIENTS = 5
+# Apagado: avisar a WhatsApp personal = mensaje en frío desde el número del negocio (riesgo de ban).
+ALERTS_ENABLED = False
 
 # "all": dueño/encargado — todas las alertas. "sales": quien despacha — solo ventas listas y citas.
 SCOPE_ALL = "all"
@@ -168,6 +170,8 @@ def build_alert_text(business_name: str, pending: list[Conversation]) -> str:
 
 
 def send_alert(session: WhatsAppSession, alert_phone: str, text: str) -> None:
+    if not ALERTS_ENABLED:
+        return
     from app.application.whatsapp.messaging_policy import ensure_can_alert
     from app.application.whatsapp.whatsapp_gateway import send_text
 
@@ -177,6 +181,8 @@ def send_alert(session: WhatsAppSession, alert_phone: str, text: str) -> None:
 
 def send_alerts(session: WhatsAppSession, phones: list[str], text: str) -> int:
     """Un número que falle no impide avisar a los demás. Devuelve cuántos se enviaron."""
+    if not ALERTS_ENABLED:
+        return 0
     from app.application.whatsapp.messaging_policy import MessagingPolicyError
 
     sent = 0
@@ -198,7 +204,7 @@ def _alert_key(tenant_id: uuid.UUID) -> str:
 def check_interest_backlog(db: Session, tenant: Tenant) -> bool:
     """Un aviso al cruzar el umbral; se repite cada 24 h mientras siga el atraso.
     Si el atraso baja del umbral, el próximo cruce vuelve a avisar. True = aviso enviado."""
-    if not settings.whatsapp_proactive_messages:
+    if not ALERTS_ENABLED or not settings.whatsapp_proactive_messages:
         return False
     profile = tenant.profile
     phones = alert_phones(profile)

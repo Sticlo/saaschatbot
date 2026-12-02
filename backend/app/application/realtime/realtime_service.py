@@ -4,14 +4,33 @@ import json
 from typing import Any, Optional
 from uuid import UUID
 
+from sqlalchemy.orm import object_session
+
 from app.application.billing.tenant_service import is_placeholder_business_name
-from app.domain.entities import Conversation, Message, Tenant
+from app.domain.entities import Conversation, Message, Tenant, User
 from app.infrastructure.cache.redis_client import publish_event, tenant_cache_key
 from app.presentation.schemas.whatsapp import ConversationResponse, MessageResponse, serialize_conversation
 
 
 def _channel(tenant_id: str) -> str:
     return tenant_cache_key(tenant_id, "events")
+
+
+def _serialize_conversation(conversation: Conversation) -> dict[str, Any]:
+    assignee_name = ""
+    assignee_color = None
+    assigned_id = getattr(conversation, "assigned_user_id", None)
+    if assigned_id:
+        session = object_session(conversation)
+        user = session.get(User, assigned_id) if session is not None else None
+        if user is not None and user.is_active:
+            assignee_name = (user.full_name or "").strip()
+            assignee_color = user.color
+    return serialize_conversation(
+        conversation,
+        assignee_name=assignee_name,
+        assignee_color=assignee_color,
+    )
 
 
 def publish_panel_event(tenant_id: str | UUID, payload: dict[str, Any]) -> None:
@@ -29,7 +48,7 @@ def publish_message_event(
         tenant.id,
         {
             "type": event_type,
-            "conversation": serialize_conversation(conversation),
+            "conversation": _serialize_conversation(conversation),
             "message": MessageResponse.model_validate(message).model_dump(mode="json"),
         },
     )
@@ -40,7 +59,7 @@ def publish_conversation_updated(tenant_id: str | UUID, conversation: Conversati
         tenant_id,
         {
             "type": "conversation.updated",
-            "conversation": serialize_conversation(conversation),
+            "conversation": _serialize_conversation(conversation),
         },
     )
 

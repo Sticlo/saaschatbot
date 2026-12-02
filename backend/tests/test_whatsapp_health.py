@@ -85,6 +85,31 @@ def test_owner_gets_one_email_after_ten_minutes_and_one_reminder(client: TestCli
 
 
 @requires_db
+def test_meta_session_is_never_marked_silently_dropped(client: TestClient, monkeypatch):
+    from app.application.whatsapp import whatsapp_gateway
+    from app.application.whatsapp import whatsapp_health_service as health
+    from app.domain.entities import Tenant, WhatsAppSession
+    from app.infrastructure.persistence.database import SessionLocal
+
+    tenant_id, _ = _register(client)
+    with SessionLocal() as db:
+        session = _linked_session(db, tenant_id, WhatsAppStatus.CONNECTED.value)
+        session.provider = "meta"
+        db.commit()
+
+    # Evolution no conoce la instancia de Meta: responde «close» aunque el número esté sano.
+    monkeypatch.setattr(whatsapp_gateway, "connection_state", lambda name: {"instance": {"state": "close"}})
+    with SessionLocal() as db:
+        assert health.detect_silent_drops(db, force=True) == 0
+        assert health.detect_silent_drops(db, force=True) == 0
+        db.expire_all()
+        assert db.get(Tenant, tenant_id).whatsapp_status == WhatsAppStatus.CONNECTED.value
+        assert db.query(WhatsAppSession).filter(WhatsAppSession.tenant_id == tenant_id).one().status == (
+            WhatsAppStatus.CONNECTED.value
+        )
+
+
+@requires_db
 def test_silent_drop_needs_two_closed_reads(client: TestClient, monkeypatch):
     from app.application.whatsapp import whatsapp_gateway
     from app.application.whatsapp import whatsapp_health_service as health

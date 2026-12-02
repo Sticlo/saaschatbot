@@ -100,7 +100,8 @@ class Settings(BaseSettings):
     ai_image_max_mb: float = 10.0
     # La gente escribe en varios mensajes seguidos («hola» / «una pregunta» / «cuánto vale…»):
     # la IA espera a que el cliente haga una pausa y contesta todo junto, como una persona.
-    ai_burst_quiet_seconds: float = 8.0
+    # Más pausa = menos respuestas en ráfaga (señal típica de ban en WhatsApp no oficial).
+    ai_burst_quiet_seconds: float = 6.0
     # Tope desde el primer mensaje de la ráfaga: si sigue escribiendo, igual le respondemos.
     ai_burst_max_wait_seconds: float = 30.0
     # Costo IA — deepseek-flash + heurísticas (sin clasificador LLM por defecto)
@@ -114,21 +115,33 @@ class Settings(BaseSettings):
     ai_paid_daily_classify_limit: int = 0  # 0 = ilimitado (clasificar no cuesta casi nada)
     ai_classify_delay_seconds: float = 0.3
     # «Escribiendo…» antes de cada mensaje de la IA, según su largo. 0 = sin espera.
-    ai_typing_max_ms: int = 4500
+    ai_typing_max_ms: int = 4000
     # «Escribiendo…» desde que la IA empieza a pensar la respuesta (tope por si nunca llega). 0 = apagado.
-    ai_thinking_typing_ms: int = 20000
+    ai_thinking_typing_ms: int = 15000
     # Cuidar el número: la IA marca leído antes de responder, no pasa de N envíos por minuto
     # (los demás esperan en cola) y parte en varios mensajes lo que pase de este largo.
+    # 5/min sigue siendo conservador; 3/min en hoteles con varios chats a la vez se siente eterno.
     ai_mark_read_before_reply: bool = True
-    ai_max_sends_per_minute: int = 8
+    ai_max_sends_per_minute: int = 5
     ai_send_queue_max_wait_seconds: int = 90
+    # Pico viral (p. ej. video): N mensajes entrantes en la ventana → modo calma (menos envíos/min).
+    viral_inbound_window_seconds: int = 600
+    viral_inbound_threshold: int = 40
+    viral_calm_seconds: int = 7200
+    viral_max_sends_per_minute: int = 2
+    # Pausa entre fotos/PDF del bot (ms). 0 = sin hueco extra (sigue el tope por minuto).
+    ai_media_gap_ms: int = 3500
+    # «Muéstrame todo»: máximo de productos con foto por respuesta (2 × 1 foto = 2 imágenes).
+    ai_max_products_per_photo_reply: int = 2
+    # Fotos por producto en un mismo turno (cada producto puede tener hasta 4 guardadas).
+    ai_max_photos_per_product_send: int = 1
     # Seguimientos a quien dejó de responder: escribirle a quien no contesta es lo que más restringe
     # números. Tope diario por negocio y pausa si en 7 días casi nadie responde.
     whatsapp_official_rules: bool = True
     # Apagado: nada sale por iniciativa propia (seguimientos, recordatorios, avisos al dueño); solo se
     # responde a quien escribió en las últimas 24 h, como la API oficial sin plantillas.
     whatsapp_proactive_messages: bool = False
-    followup_daily_cap: int = 20
+    followup_daily_cap: int = 5
     followup_min_reply_rate: float = 0.15
     followup_min_sample: int = 40
     ai_max_message_chars: int = 1000
@@ -164,10 +177,27 @@ class Settings(BaseSettings):
     whatsapp_import_history_on_connect: bool = False
 
     # WhatsApp provider: waha (Chrome real, recomendado) | evolution
+    # Por tenant puede forzarse Meta Cloud API (whatsapp_sessions.provider=meta).
     whatsapp_provider: str = "evolution"
     waha_api_url: str = "http://localhost:3001"
     waha_api_key: str = "dev-waha-key-local"
     waha_engine: str = "WEBJS"
+
+    # Meta WhatsApp Cloud API (oficial). Token/phone_number_id también van por sesión.
+    meta_graph_api_version: str = "v21.0"
+    meta_graph_api_base: str = "https://graph.facebook.com"
+    # App-level: verificación del webhook GET hub.challenge
+    meta_app_id: str = ""
+    meta_app_secret: str = ""
+    meta_webhook_verify_token: str = ""
+    # Token de sistema opcional (fallback si la sesión no trae el suyo)
+    meta_system_user_token: str = ""
+    # Piloto: permite meta/connect sin feature official_whatsapp_api (Blindado).
+    meta_pilot_bypass_plan: bool = False
+    # Embedded Signup (Tech Provider). Vacío = botón oculto y endpoint deshabilitado.
+    meta_embedded_signup_config_id: str = ""
+    # whatsapp_business_app_onboarding = coexistencia (el cliente conserva la app de WhatsApp Business).
+    meta_embedded_signup_feature_type: str = "whatsapp_business_app_onboarding"
 
     # Chatwoot — sincronización WhatsApp vía WAHA/Evolution ↔ Chatwoot ↔ panel
     chatwoot_enabled: bool = True
@@ -283,6 +313,8 @@ class Settings(BaseSettings):
             self.wompi_checkout_redirect_url,
             # Evolution llama a la API por la red interna de Docker (p. ej. http://api:8000).
             self.evolution_webhook_base_url(),
+            # Staging y orígenes CORS (p. ej. https://staging.omitel.net).
+            *[(o.strip()) for o in (self.cors_origins or "").split(",") if o.strip()],
         ):
             host = urlparse((url or "").strip()).hostname
             if host:

@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/panel/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/panel/apple-touch-icon.png">
   <script src="/static/panel/theme.js?v=1"></script>
-  <link rel="stylesheet" href="/static/panel/styles.css?v=133" />
+  <link rel="stylesheet" href="/static/panel/styles.css?v=134" />
 </head>
 <body>
   <div id="app">
@@ -210,6 +210,24 @@
               <button type="button" id="wa-setup-btn" class="btn primary">Mostrar código QR</button>
               <p id="wa-setup-error" class="error wa-setup-error hidden" role="alert"></p>
               <button type="button" id="wa-setup-alt-btn" class="link-btn wa-setup-alt">¿Solo tienes este celular? Conéctate con un código</button>
+              <div id="wa-meta-setup" class="wa-meta-setup hidden">
+                <p class="muted">Plan Blindado: WhatsApp oficial (Meta Cloud API), sin QR.</p>
+                <button type="button" id="wa-embedded-btn" class="btn primary hidden">Conectar con WhatsApp Business</button>
+                <p id="wa-embedded-hint" class="muted hidden">Se abrirá una ventana de Meta. Tu WhatsApp Business actual puede seguir usándose en el celular.</p>
+                <label class="field">
+                  <span>Phone number ID</span>
+                  <input id="wa-meta-phone-id" type="text" autocomplete="off" placeholder="Ej. 1453176524551464" />
+                </label>
+                <label class="field">
+                  <span>WABA ID (opcional)</span>
+                  <input id="wa-meta-waba" type="text" autocomplete="off" placeholder="WhatsApp Business Account ID" />
+                </label>
+                <label class="field">
+                  <span>Access token permanente</span>
+                  <input id="wa-meta-token" type="password" autocomplete="off" placeholder="System User token" />
+                </label>
+                <button type="button" id="wa-meta-connect-btn" class="btn primary">Conectar Meta oficial</button>
+              </div>
             </div>
             <div id="empty-ready" class="empty-ready hidden">
               <h3>Elige un chat</h3>
@@ -228,6 +246,12 @@
                 <div class="chat-header-name">
                   <h3 id="chat-title">—</h3>
                   <span id="chat-phone" class="chat-contact-phone muted"></span>
+                </div>
+                <div id="chat-assignee" class="chat-assignee hidden">
+                  <span id="chat-assignee-chip" class="assignee-chip"></span>
+                  <button type="button" id="chat-claim-btn" class="btn ghost small chat-claim-btn hidden">Es mío</button>
+                  <div id="chat-assignee-pick" class="chat-assignee-pick hidden" role="group" aria-label="Asignar asesora"></div>
+                  <select id="chat-assignee-select" class="chat-assignee-select hidden" aria-label="Asignar chat"></select>
                 </div>
                 <p id="chat-ai-hint" class="chat-ai-hint hidden"></p>
               </div>
@@ -409,7 +433,7 @@
                 <span class="ai-row-body"><strong>Preguntas sin responder</strong><span class="ai-row-sub" data-ai-sub="respuestas"></span></span>
                 <span class="ai-row-mark" data-ai-mark="respuestas"></span>
               </button>
-              <button type="button" class="ai-row" data-ai-open="avisos">
+              <button type="button" class="ai-row hidden" data-ai-open="avisos" aria-hidden="true" tabindex="-1">
                 <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0"/></svg></span>
                 <span class="ai-row-body"><strong>Alertas a tu WhatsApp</strong><span class="ai-row-sub" data-ai-sub="avisos"></span></span>
                 <span class="ai-row-mark" data-ai-mark="avisos"></span>
@@ -665,7 +689,7 @@
                 <p id="answer-rules-status" class="ai-save-status muted small"></p>
               </section>
 
-              <section class="ai-pane" data-ai-pane="avisos" data-ai-group="avisos">
+              <section class="ai-pane hidden" data-ai-pane="avisos" data-ai-group="avisos" aria-hidden="true">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
                   <div><h3>Alertas a tu WhatsApp</h3><p>Te escribimos cuando la IA cierra un pedido, llega un comprobante o se agenda una cita.</p></div>
@@ -1188,6 +1212,6 @@
     </div>
   </div>
 
-  <script src="/static/panel/app.js?v=211"></script>
+  <script src="/static/panel/app.js?v=215"></script>
 </body>
 </html>

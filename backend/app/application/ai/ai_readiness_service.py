@@ -63,7 +63,10 @@ _SERVICE_PRICES_HINT = (
 def _unpriced_hint(names: list[str]) -> str:
     shown = ", ".join(names[:3])
     more = f" y {len(names) - 3} más" if len(names) > 3 else ""
-    return f"Sin precio: {shown}{more}. Pónselo en Inventario; sin precio la IA tiene que decir «te confirmo»."
+    return (
+        f"Sin precio: {shown}{more}. La IA no los ofrece al cotizar; "
+        "ponles precio en Inventario cuando puedas."
+    )
 
 
 def _only_bookings(products: list[Product], booking: bool) -> bool:
@@ -72,19 +75,21 @@ def _only_bookings(products: list[Product], booking: bool) -> bool:
 
 
 def _missing_keys(answers: dict, products: list[Product], has_catalog: bool, booking: bool) -> dict[str, str]:
-    """{clave: pista} de lo que falta."""
+    """{clave: pista} de lo que falta para poder prender la IA.
+
+    Productos sin precio no bloquean: la IA simplemente no los ofrece al cotizar.
+    """
     missing: dict[str, str] = {}
     if not answers.get("products_services") and not products:
         missing["products"] = ""
-    unpriced = [p.name for p in products if not p.price_cop]
     if _only_bookings(products, booking):
         written = f"{answers.get('products_services', '')} {answers.get('price_range', '')}"
         if not _WRITTEN_PRICE_RE.search(written):
             missing["prices"] = _IMPORT_CATALOG_HINT if has_catalog else _SERVICE_PRICES_HINT
     elif not products:
+        # Sin inventario: aún pide cargar productos (o importar catálogo).
         missing["prices"] = _IMPORT_CATALOG_HINT if has_catalog else ""
-    elif unpriced:
-        missing["prices"] = _unpriced_hint(unpriced)
+    # Con inventario: productos sin precio NO bloquean (tip en sales_tips; la IA no los cotiza).
     payments = answers.get("payment_methods", "")
     if not payments:
         missing["payments"] = ""
@@ -196,22 +201,16 @@ def sales_tips(
 ) -> list[dict]:
     """Lo que no impide prender la IA pero le hace perder ventas al negocio sin que se entere."""
     tips: list[dict] = []
-    if own_number:
+    # Alertas a WhatsApp personal desactivadas (mensajes en frío desde el número del negocio).
+    _ = (recipients, own_number)
+    unpriced = [p for p in products if not p.price_cop]
+    if unpriced:
         tips.append(
             _tip(
-                "alerts-own",
-                "Tus alertas van al número del negocio",
-                "Te llegan como un mensaje a ti mismo, sin sonar. Pon tu WhatsApp personal o el de quien despacha.",
-                "alerts",
-            )
-        )
-    elif not recipients:
-        tips.append(
-            _tip(
-                "alerts",
-                "Nadie recibe el aviso cuando alguien quiere comprar",
-                "Pon tu WhatsApp personal en Alertas: te escribimos apenas la IA cierre un pedido o llegue un comprobante.",
-                "alerts",
+                "prices",
+                _plural(len(unpriced), "producto sin precio", "productos sin precio"),
+                _unpriced_hint([p.name for p in unpriced]),
+                "inventory",
             )
         )
     no_photo = [p for p in products if not p.photos]

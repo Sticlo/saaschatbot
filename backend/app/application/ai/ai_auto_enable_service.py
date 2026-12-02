@@ -22,6 +22,18 @@ from app.domain.entities.enums import ConversationMode, MessageDirection, Messag
 OWNER_HANDLING_WINDOW = timedelta(hours=4)
 
 
+def is_whatsapp_business_greeting(body: str) -> bool:
+    """Respuesta automática típica de WhatsApp Business (Hotel Cannes y similares)."""
+    lower = (body or "").lower()
+    if "para confirmar disponibilidad" in lower and (
+        "cuéntanos" in lower or "cuentanos" in lower
+    ):
+        return True
+    if "bienvenido" in lower and "con gusto te ayudamos" in lower:
+        return True
+    return False
+
+
 def owner_messages(db: Session, conversation_id: uuid.UUID) -> Query:
     """Lo que el dueño escribió él mismo (panel o celular). El eco de un envío de la IA puede
     guardarse como del dueño: se descarta si la IA mandó ese mismo texto en el chat.

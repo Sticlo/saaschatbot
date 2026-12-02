@@ -1293,6 +1293,29 @@ a.btn#confirm-link { display: inline-flex; align-items: center; justify-content:
 .qr-loading { padding: 2rem; color: var(--muted); }
 
 .wa-setup-alt { display: block; margin: 0.85rem auto 0; }
+.wa-meta-setup {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  display: grid;
+  gap: 0.75rem;
+  text-align: left;
+  max-width: 22rem;
+  margin-inline: auto;
+}
+.wa-meta-setup .field {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+.wa-meta-setup input {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, canvas 92%, currentColor 8%);
+  color: inherit;
+}
 .wa-setup-error {
   margin: 0.75rem 0 0;
   padding: 0.6rem 0.8rem;
@@ -3362,6 +3385,65 @@ a.btn#confirm-link { display: inline-flex; align-items: center; justify-content:
   background: var(--ai-tag-bg);
   color: var(--ai-tag-text);
   margin-left: 0.35rem;
+}
+
+.assignee-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  margin-left: 0.25rem;
+  color: #fff;
+  background: var(--assignee-color, #6d7080);
+  max-width: 7rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.assignee-chip-empty {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  font-weight: 500;
+}
+.chat-assignee {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
+  flex-wrap: wrap;
+}
+.chat-assignee .assignee-chip { margin-left: 0; }
+.chat-claim-btn { padding: 0.15rem 0.55rem; font-size: 0.72rem; }
+.chat-assignee-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.assignee-pick-btn {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  padding: 0.28rem 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #fff;
+  background: var(--assignee-color, #6d7080);
+  min-height: 2rem;
+  cursor: pointer;
+}
+.assignee-pick-btn:active { filter: brightness(0.92); }
+.chat-assignee-select {
+  font-size: 0.72rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0.15rem 0.35rem;
+  max-width: 9rem;
 }
 
 .mode-tag {

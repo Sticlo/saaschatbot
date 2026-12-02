@@ -57,6 +57,13 @@ class Conversation(Base):
     unread_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # Lo que la IA recuerda del cliente, una nota por línea; el dueño puede corregirlo en el panel.
     client_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Quién marcó el chat (asesora). Pegajoso: otra asesora no lo quita; el dueño sí reasigna.
+    assigned_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     last_message_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

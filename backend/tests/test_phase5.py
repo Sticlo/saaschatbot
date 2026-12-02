@@ -69,6 +69,19 @@ def test_reactions_and_emoji_only_get_no_reply():
 def test_heuristic_opt_out():
     result = _heuristic_classify("Por favor no me escribas más")
     assert result["category"] == "opt_out"
+    assert _heuristic_classify("bloquea este numero")["category"] == "opt_out"
+    assert _heuristic_classify("te bloqueo si me escribes")["category"] == "opt_out"
+
+
+def test_heuristic_opt_out_ignores_bloques_in_photos():
+    """«bloques BABY» en una foto de baby shower no es «bloquear» / opt-out."""
+    for text in (
+        "bloques con letras BABY",
+        "(imagen: Decoración baby shower con bloques BABY y osito rosa)",
+        "quiero esta opción de bloques",
+        "reporte de precios del evento",
+    ):
+        assert _heuristic_classify(text)["category"] != "opt_out", text
 
 
 def test_heuristic_ruido():

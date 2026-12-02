@@ -15,12 +15,13 @@ from app.shared.core.deps import RequireAgent, RequireViewer
 from app.shared.core.phone import is_owner_display_name, is_owner_jid, is_lid_placeholder, is_placeholder_contact_name, is_valid_whatsapp_phone, normalize_phone
 from app.config import settings
 from app.infrastructure.persistence.database import get_db
-from app.domain.entities import Conversation, Message, Tenant, WhatsAppSession
-from app.domain.entities.enums import ConversationMode, MessageSource
+from app.domain.entities import Conversation, Message, Tenant, User, WhatsAppSession
+from app.domain.entities.enums import ConversationMode, MessageSource, UserRole
 from app.application.whatsapp.whatsapp_status import can_send_whatsapp
 from app.application.conversations.send_once import send_once
 from app.presentation.schemas.whatsapp import (
     ConversationAiUpdate,
+    ConversationAssigneeUpdate,
     ConversationInterestUpdate,
     ConversationNotesUpdate,
     ConversationLiveSyncResponse,
@@ -43,7 +44,7 @@ from app.application.whatsapp.whatsapp_service import (
     send_voice_data_message,
 )
 from app.application.ai.ai_memory_service import MAX_NOTES, NOTE_MAX_CHARS
-from app.application.ai.ai_service import clear_awaiting_human
+from app.application.ai.ai_service import clear_awaiting_human, pause_ai_for_human
 from app.application.ai.ai_shortcut_service import send_shortcut_content
 from app.application.outbound.quick_shortcut_service import find_shortcut
 from app.application.outbound.tenant_asset_service import read_chat_file, read_chat_image, read_chat_voice
@@ -53,10 +54,42 @@ router = APIRouter(prefix="/conversations", tags=["conversations"])
 log = logging.getLogger(__name__)
 
 
+def _pause_ai_before_human_send(db: Session, tenant_id: uuid.UUID, conversation: Conversation, *, reason: str) -> None:
+    """Si una asesora escribe o marca el chat, la IA se aparta de inmediato en ese hilo."""
+    if pause_ai_for_human(conversation, reason=reason):
+        db.flush()
+        publish_conversation_updated(tenant_id, conversation)
+
+
 def _send_failed(exc: Exception) -> HTTPException:
     if isinstance(exc, MessagingPolicyError):
         return HTTPException(status_code=403, detail=str(exc))
     return HTTPException(status_code=502, detail=str(exc))
+
+
+def _assignee_map(db: Session, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, User]:
+    ids = [uid for uid in user_ids if uid]
+    if not ids:
+        return {}
+    rows = db.query(User).filter(User.id.in_(ids)).all()
+    return {row.id: row for row in rows}
+
+
+def _assignee_fields(
+    conversation: Conversation,
+    users_by_id: dict[uuid.UUID, User] | None = None,
+    *,
+    db: Session | None = None,
+) -> tuple[str, str | None]:
+    assigned_id = getattr(conversation, "assigned_user_id", None)
+    if not assigned_id:
+        return "", None
+    user = (users_by_id or {}).get(assigned_id)
+    if user is None and db is not None:
+        user = db.get(User, assigned_id)
+    if user is None or not user.is_active:
+        return "", None
+    return (user.full_name or "").strip(), user.color
 
 
 def _to_conversation_response(
@@ -66,12 +99,19 @@ def _to_conversation_response(
     last_message_at_override: datetime | None = None,
     last_message_preview: str = "",
     linked_phone: str | None = None,
+    users_by_id: dict[uuid.UUID, User] | None = None,
+    db: Session | None = None,
 ) -> ConversationResponse:
+    assignee_name, assignee_color = _assignee_fields(
+        conversation, users_by_id, db=db
+    )
     data = serialize_conversation(
         conversation,
         display_name_override=display_name_override,
         last_message_preview=last_message_preview,
         linked_phone=linked_phone,
+        assignee_name=assignee_name,
+        assignee_color=assignee_color,
     )
     if last_message_at_override is not None:
         data["last_message_at"] = last_message_at_override
@@ -114,7 +154,7 @@ def _conversation_api_response(
     if session:
         lid_to_phone = _load_lid_phone_map(db, tenant_id, session)
         linked = _linked_phone_for_conversation(lid_to_phone, conversation)
-    return _to_conversation_response(conversation, linked_phone=linked)
+    return _to_conversation_response(conversation, linked_phone=linked, db=db)
 
 
 @router.get("", response_model=list[ConversationResponse])
@@ -307,6 +347,9 @@ def list_conversations(
 
     responses = []
     lid_to_phone = _load_lid_phone_map(db, current.tenant_id, session)
+    users_by_id = _assignee_map(
+        db, [row.assigned_user_id for row in visible if row.assigned_user_id]
+    )
     for row in visible:
         override = None
         if names_lookup is not None and is_placeholder_contact_name(
@@ -322,6 +365,7 @@ def list_conversations(
                 last_message_at_override=mx_map.get(row.id) or row.last_message_at,
                 last_message_preview=preview_map.get(row.id, ""),
                 linked_phone=_linked_phone_for_conversation(lid_to_phone, row),
+                users_by_id=users_by_id,
             )
         )
     return responses
@@ -490,6 +534,7 @@ def send_message(
 
     def _send():
         try:
+            _pause_ai_before_human_send(db, tenant.id, conversation, reason="agent_text")
             message = send_text_message(
                 db,
                 tenant=tenant,
@@ -558,6 +603,7 @@ def send_image(
     extension = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[mime]
     def _send():
         try:
+            _pause_ai_before_human_send(db, tenant.id, conversation, reason="agent_image")
             message = send_image_data_message(
                 db,
                 tenant=tenant,
@@ -622,6 +668,7 @@ def send_voice_note(
     raw, mime = read_chat_voice(file)
     def _send():
         try:
+            _pause_ai_before_human_send(db, tenant.id, conversation, reason="agent_voice")
             message = send_voice_data_message(
                 db,
                 tenant=tenant,
@@ -669,6 +716,7 @@ def send_chat_file(
     raw, mime, name = read_chat_file(file)
     def _send():
         try:
+            _pause_ai_before_human_send(db, tenant.id, conversation, reason="agent_file")
             message = send_document_data_message(
                 db,
                 tenant=tenant,
@@ -732,6 +780,7 @@ def send_shortcut_message(
         raise HTTPException(status_code=409, detail=reason)
 
     try:
+        _pause_ai_before_human_send(db, tenant.id, conversation, reason="agent_shortcut")
         message = send_shortcut_content(
             db,
             tenant=tenant,
@@ -885,6 +934,79 @@ def update_conversation_notes(
         raise HTTPException(status_code=404, detail="Conversación no encontrada")
     lines = [" ".join(line.split())[:NOTE_MAX_CHARS] for line in body.client_notes.splitlines()]
     conversation.client_notes = "\n".join([line for line in lines if line][:MAX_NOTES]) or None
+    db.commit()
+    db.refresh(conversation)
+    publish_conversation_updated(current.tenant_id, conversation)
+    return _conversation_api_response(db, current.tenant_id, conversation)
+
+
+@router.patch("/{conversation_id}/assignee", response_model=ConversationResponse)
+def update_conversation_assignee(
+    conversation_id: uuid.UUID,
+    body: ConversationAssigneeUpdate,
+    current: RequireAgent,
+    db: Session = Depends(get_db),
+):
+    """Marca de quién es el chat. Solo negocios con chat_assignees (p. ej. Costuras)."""
+    from app.application.platform.tenant_overrides import feature_allowed
+    from app.domain.entities import Tenant
+
+    tenant = db.get(Tenant, current.tenant_id)
+    if tenant is None or not feature_allowed(tenant, "chat_assignees"):
+        raise HTTPException(
+            status_code=403,
+            detail="Este negocio no usa marca de asesores",
+        )
+
+    conversation = (
+        db.query(Conversation)
+        .filter(Conversation.id == conversation_id, Conversation.tenant_id == current.tenant_id)
+        .first()
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversación no encontrada")
+
+    is_owner = current.role == UserRole.OWNER.value
+    target_id = body.user_id
+    current_assignee = conversation.assigned_user_id
+
+    if target_id is not None:
+        target = (
+            db.query(User)
+            .filter(
+                User.id == target_id,
+                User.tenant_id == current.tenant_id,
+                User.is_active.is_(True),
+            )
+            .first()
+        )
+        if target is None:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado")
+        if not is_owner and target_id != current.id:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo puedes marcar el chat como tuyo",
+            )
+
+    # Pegajoso: si ya hay marca, no se cambia ni se quita (ni dueño desde el panel).
+    # Solo se puede marcar un chat libre como «mío».
+    if current_assignee is not None:
+        if target_id == current_assignee:
+            return _conversation_api_response(db, current.tenant_id, conversation)
+        raise HTTPException(
+            status_code=403,
+            detail="Este chat ya está marcado y no se puede cambiar",
+        )
+
+    if target_id is None:
+        raise HTTPException(
+            status_code=403,
+            detail="No se puede quitar la marca de un chat",
+        )
+
+    conversation.assigned_user_id = target_id
+    # Al marcar «mío», la IA se aparta: evita que Dayana/Milena y el bot hablen el mismo hilo.
+    pause_ai_for_human(conversation, reason="assignee_claim")
     db.commit()
     db.refresh(conversation)
     publish_conversation_updated(current.tenant_id, conversation)

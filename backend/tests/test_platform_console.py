@@ -69,10 +69,13 @@ def test_normalize_overrides_keeps_only_known_keys():
 def test_feature_and_limit_defaults_follow_the_plan():
     tenant = SimpleNamespace(platform_overrides=None)
     assert feature_allowed(tenant, "ai_booking") is True
+    assert feature_allowed(tenant, "chat_assignees") is False
     assert limit_override(tenant, "ai_daily_replies") is None
     tenant.platform_overrides = {"features": {"ai_booking": False}, "limits": {"ai_daily_replies": 0}}
     assert feature_allowed(tenant, "ai_booking") is False
     assert limit_override(tenant, "ai_daily_replies") == 0
+    tenant.platform_overrides = {"features": {"chat_assignees": True}}
+    assert feature_allowed(tenant, "chat_assignees") is True
 
 
 def test_paused_ai_blocks_replies():
@@ -114,7 +117,12 @@ def test_admin_lists_and_opens_any_company(client: TestClient, admin_and_client)
     detail = client.get(f"/api/v1/platform/tenants/{customer['tenant_id']}", headers=admin["headers"]).json()
     assert detail["business_name"] == customer["name"]
     assert [u["email"] for u in detail["users"]] == [customer["email"]]
-    assert detail["features"] == {"ai_replies": True, "ai_booking": True, "catalog_files": True}
+    assert detail["features"] == {
+        "ai_replies": True,
+        "ai_booking": True,
+        "catalog_files": True,
+        "chat_assignees": False,
+    }
 
     history = client.get(
         f"/api/v1/platform/tenants/{customer['tenant_id']}/history", headers=admin["headers"]

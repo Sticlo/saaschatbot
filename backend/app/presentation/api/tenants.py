@@ -27,12 +27,21 @@ from app.application.billing.tenant_service import log_audit
 router = APIRouter(prefix="/tenants", tags=["tenants"])
 
 
+def _tenant_response(tenant: Tenant) -> TenantResponse:
+    from app.application.platform.tenant_overrides import feature_allowed
+
+    data = TenantResponse.model_validate(tenant)
+    return data.model_copy(
+        update={"chat_assignees_enabled": feature_allowed(tenant, "chat_assignees")}
+    )
+
+
 @router.get("/me", response_model=TenantResponse)
 def get_my_tenant(current: RequireViewer, db: Session = Depends(get_db)):
     tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant no encontrado")
-    return tenant
+    return _tenant_response(tenant)
 
 
 @router.patch("/me", response_model=TenantResponse)
@@ -48,12 +57,8 @@ def update_my_tenant(
 
     if body.business_name is not None:
         tenant.business_name = body.business_name.strip()
-    if body.ai_global_enabled and not tenant.ai_global_enabled:
-        from app.application.ai.ai_readiness_service import not_ready_message, tenant_readiness
-
-        readiness = tenant_readiness(db, tenant.id)
-        if not readiness["ready"]:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=not_ready_message(readiness))
+    # El dueño puede apagar y prender la IA cuando quiera. El checklist de
+    # Personalizar IA orienta, pero no debe dejarlo atrapado si apaga el interruptor.
     if body.ai_global_enabled is not None:
         if body.ai_global_enabled and not tenant.ai_global_enabled:
             from app.domain.entities import Conversation
@@ -95,7 +100,7 @@ def update_my_tenant(
                 tenant_id=tenant.id,
                 conversation_id=row.id,
             )
-    return tenant
+    return _tenant_response(tenant)
 
 
 @router.get("/me/profile", response_model=TenantProfileResponse)
@@ -170,11 +175,18 @@ def update_interest_alert(
     db: Session = Depends(get_db),
 ):
     from app.application.conversations.interest_alert_service import (
+        ALERTS_ENABLED,
         OWN_NUMBER_WARNING,
         InterestAlertError,
         normalize_alert_recipients,
         own_number_recipients,
     )
+
+    if not ALERTS_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Las alertas a WhatsApp personal están desactivadas (evitan mensajes en frío).",
+        )
 
     try:
         recipients = normalize_alert_recipients([r.model_dump() for r in body.recipients])
@@ -234,6 +246,7 @@ def update_followup(
 @router.post("/me/interest-alert/test", status_code=status.HTTP_204_NO_CONTENT)
 def test_interest_alert(current: RequireOwner, db: Session = Depends(get_db)):
     from app.application.conversations.interest_alert_service import (
+        ALERTS_ENABLED,
         SCOPE_SALES,
         alert_recipients,
         send_alert,
@@ -241,6 +254,11 @@ def test_interest_alert(current: RequireOwner, db: Session = Depends(get_db)):
     from app.application.whatsapp.messaging_policy import TEAM_ALERTS_OFF, MessagingPolicyError
     from app.application.whatsapp.whatsapp_status import can_send_whatsapp
 
+    if not ALERTS_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Las alertas a WhatsApp personal están desactivadas (evitan mensajes en frío).",
+        )
     if not settings.whatsapp_proactive_messages:
         raise HTTPException(status_code=400, detail=TEAM_ALERTS_OFF)
     tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
@@ -308,4 +326,4 @@ def accept_disclaimer(
     )
     db.commit()
     db.refresh(tenant)
-    return tenant
+    return _tenant_response(tenant)

@@ -13,7 +13,7 @@ from app.domain.entities import Tenant, User, UserRole
 from app.presentation.schemas.auth import InviteUserRequest, UpdateUserRoleRequest, UserResponse
 from app.application.billing.subscription_service import get_tenant_subscription
 from app.application.billing.tenant_service import log_audit
-from app.application.platform.tenant_overrides import limit_override
+from app.application.platform.tenant_overrides import feature_allowed, limit_override
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -54,12 +54,21 @@ def invite_user(
             detail=f"Límite de usuarios alcanzado ({max_members} en plan {subscription.plan.name})",
         )
 
+    tenant = db.get(Tenant, current.tenant_id)
+    # Resto de negocios: 1 dueño / 1 WhatsApp. Asesoras solo con feature chat_assignees (Costuras).
+    if body.role == UserRole.AGENT.value and not feature_allowed(tenant, "chat_assignees"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Este negocio no tiene equipo de asesores. Solo Costuras Programadas usa esa función por ahora.",
+        )
+
     user = User(
         tenant_id=current.tenant_id,
         email=body.email.lower().strip(),
         hashed_password=hash_password(body.password),
         full_name=body.full_name.strip(),
         role=body.role,
+        color=body.color,
     )
     db.add(user)
     try:
@@ -97,6 +106,14 @@ def update_user_role(
     )
     if user is None:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    if (
+        body.role == UserRole.AGENT.value
+        and not feature_allowed(db.get(Tenant, current.tenant_id), "chat_assignees")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Este negocio no tiene equipo de asesores",
+        )
     if user.id == current.id:
         raise HTTPException(
             status_code=400, detail="No puedes cambiar tu propio rol"

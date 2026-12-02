@@ -135,6 +135,42 @@ def test_big_catalog_shows_the_ai_what_the_customer_asked_for():
     assert "El catálogo tiene" not in small
 
 
+def test_rank_products_by_spoken_price():
+    """«cuál vale 530» debe subir la máquina de $530.000, no dejarla al fondo del catálogo."""
+    import uuid
+    from types import SimpleNamespace
+
+    cheap = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Fileteadora de 4 hilos Milenio BL4-434D",
+        details="Fileteadoras",
+        price_cop=530_000,
+        photos=[],
+        stock=None,
+    )
+    mid = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Fileteadora KINGTER KT-3200",
+        details="Fileteadoras",
+        price_cop=930_000,
+        photos=[],
+        stock=None,
+    )
+    other = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Plana JACK A4C",
+        details="Planas",
+        price_cop=2_161_540,
+        photos=[],
+        stock=None,
+    )
+    ranked = rank_products([other, mid, cheap], "cual vale 530")
+    assert ranked[0].name == cheap.name
+    block = products_prompt_block([other, mid, cheap], selling=False, query="cual vale 530")
+    assert block.index("BL4-434D") < block.index("A4C")
+    assert "cuál vale X" in block
+
+
 @requires_db
 def test_upload_preview_then_import_updates_existing(client: TestClient):
     auth = _register(client)

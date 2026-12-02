@@ -28,7 +28,7 @@
     canWrite: false,
     canManageGlobal: false,
     canConnectWa: false,
-    wa: { status: "disconnected", qr_base64: null, phone_number: null, chatwoot_inbox_url: null },
+    wa: { status: "disconnected", qr_base64: null, phone_number: null, phone_lock: null, chatwoot_inbox_url: null },
     chatListTab: "all",
     interestedCount: 0,
     onboarding: { alertCount: null, bookingEnabled: null, totalChats: 0 },
@@ -48,6 +48,8 @@
     appointmentsDay: null,
     appointmentsStaffId: null,
     staff: [],
+    teamUsers: [],
+    chatAssignees: false,
     appointmentModalConversationId: null,
     aiStatus: null,
     aiNotice: null,
@@ -249,6 +251,11 @@
     "WhatsApp no aceptó vincular este número. En el celular: actualiza WhatsApp, entra a " +
     "Dispositivos vinculados y cierra los que no uses. Luego espera unas horas sin reintentar " +
     "y conecta escaneando el código QR desde un computador.";
+
+  const WA_WRONG_NUMBER_MSG =
+    "Se intentó vincular un celular distinto al de la empresa. Omitel lo rechazó a propósito: " +
+    "solo el dueño puede vincular, y solo con el número fijo del negocio. " +
+    "No uses el WhatsApp personal de un asesor.";
 
   const COMPRESS_PDF_URL = "https://www.ilovepdf.com/es/comprimir_pdf";
 
@@ -710,6 +717,7 @@
     state.canWrite = false;
     state.canManageGlobal = false;
     state.canConnectWa = false;
+    state.chatAssignees = false;
     state.chatListTab = "all";
     state.interestedCount = 0;
     state.onboarding = { alertCount: null, bookingEnabled: null, totalChats: 0 };
@@ -838,18 +846,25 @@
   }
 
   const AVATAR_HUES = [158, 200, 265, 330, 20, 42, 185, 290];
-  function avatarHtml(name, cls = "avatar") {
+  function accountInitials(name) {
     const clean = String(name || "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
     const parts = clean.split(/\s+/).filter(Boolean);
-    const initials = /^\d/.test(clean) || !parts.length
-      ? ""
-      : (parts[0][0] + (parts[1]?.[0] || "")).toUpperCase();
+    if (!parts.length || /^\d/.test(clean)) return "O";
+    // "Bajo el Cielo" → BE (salta artículos); un solo nombre → 1 letra.
+    const skip = new Set(["el", "la", "los", "las", "de", "del", "y", "the"]);
+    const main = parts.filter((w) => !skip.has(w.toLowerCase()));
+    const use = main.length >= 2 ? main : parts;
+    return (use[0][0] + (use[1]?.[0] || "")).toUpperCase();
+  }
+  function avatarHtml(name, cls = "avatar") {
+    const clean = String(name || "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
+    const initials = clean ? accountInitials(clean) : "";
     let h = 0;
     for (const ch of clean) h = (h * 31 + ch.codePointAt(0)) >>> 0;
     const hue = AVATAR_HUES[h % AVATAR_HUES.length];
-    const inner = initials ||
+    const content = initials ||
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z"/></svg>';
-    return `<span class="${cls}" style="--av-h:${hue}" aria-hidden="true">${inner}</span>`;
+    return `<span class="${cls}" style="--av-h:${hue}" aria-hidden="true">${content}</span>`;
   }
 
   function updateWaBadge(status) {
@@ -1148,11 +1163,13 @@
       pairing_code: wa.pairing_code ?? null,
       link_error: wa.link_error ?? null,
       phone_number: nextPhone,
+      phone_lock: wa.phone_lock ?? state.wa.phone_lock ?? null,
       chatwoot_inbox_url: wa.chatwoot_inbox_url ?? null,
     };
     updateWaBadge(state.wa.status);
     if (status === "disconnected" && !waConnectInFlight && !$("qr-modal").classList.contains("hidden")) {
-      if (state.wa.link_error === "rejected") showQrError(WA_LINK_REJECTED_MSG);
+      if (state.wa.link_error === "wrong_number") showQrError(WA_WRONG_NUMBER_MSG);
+      else if (state.wa.link_error === "rejected") showQrError(WA_LINK_REJECTED_MSG);
       else if (prevStatus === "connecting") showQrError("La vinculación se cerró antes de terminar. Intenta de nuevo.");
     }
     sendForm.classList.toggle("disabled", !state.canWrite || state.wa.status !== "connected");
@@ -1217,12 +1234,20 @@
     state.user = me;
     state.canWrite = roleAtLeast(me.role, "agent");
     state.canManageGlobal = me.role === "owner";
-    state.canConnectWa = !!me;
+    // Solo el dueño vincula WhatsApp: un asesor no debe escanear el QR con su celular personal.
+    state.canConnectWa = me.role === "owner";
     const userLabel = $("user-label");
     const roleName = { owner: "Dueño", admin: "Administrador", agent: "Asesor", viewer: "Solo lectura" }[me.role] || me.role;
-    if (userLabel) userLabel.textContent = `${me.full_name} · ${roleName}`;
+    const displayName = (me.full_name || "").trim() || (me.email || "").split("@")[0] || "Cuenta";
+    if (userLabel) userLabel.textContent = `${displayName} · ${roleName}`;
     const avatar = $("topbar-avatar");
-    if (avatar) avatar.textContent = (me.full_name || me.email || "O").trim().charAt(0).toUpperCase();
+    if (avatar) {
+      // Iniciales del usuario/negocio — la "O" del HTML es solo placeholder de Omitel al cargar.
+      const biz = (state.tenant?.business_name || $("business-name")?.textContent || "").trim();
+      const bizOk = biz && biz !== "—";
+      const seed = (me.full_name || "").trim() || (bizOk ? biz : "") || (me.email || "").split("@")[0] || "O";
+      avatar.textContent = accountInitials(seed);
+    }
     const aiGlobal = $("toggle-ai-global");
     if (aiGlobal) aiGlobal.disabled = !state.canManageGlobal;
   }
@@ -1230,24 +1255,31 @@
   function renderWaUi() {
     const connected = state.wa.status === "connected";
     const needsConnect = !connected;
+    const canLink = !!state.canConnectWa;
+    const lock = state.wa.phone_lock || "";
+    const lockHint = lock
+      ? ` Solo con el número de la empresa <strong>${escapeHtml(lock)}</strong> — nunca el celular personal de un asesor.`
+      : " Solo el dueño de la cuenta puede vincular; usa el WhatsApp del negocio, no el personal.";
 
-    $("wa-setup")?.classList.toggle("hidden", !needsConnect);
+    // Asesores no ven el flujo de vinculación (evita el cruce de celulares).
+    $("wa-setup")?.classList.toggle("hidden", !needsConnect || !canLink);
     if (connected) $("wa-setup-error")?.classList.add("hidden");
     if (connected && currentTourStep()?.key === "wa") tourGo(tour.index + 1);
     const dropped = needsConnect && state.conversations.length > 0;
     waStatus.classList.toggle("wa-dropped", dropped);
     // Caído con chats: la franja de arriba y la tarjeta del centro ya llevan el botón para reconectar.
-    $("wa-connect-btn")?.classList.toggle("hidden", !needsConnect || dropped);
+    $("wa-connect-btn")?.classList.toggle("hidden", !needsConnect || dropped || !canLink);
     $("wa-setup")?.classList.toggle("is-dropped", dropped);
     const setupTitle = $("wa-setup-title");
     if (setupTitle) {
       const onPhone = preferredWaMode() === "code";
       setupTitle.textContent = dropped ? "WhatsApp se desconectó" : "Conecta tu WhatsApp";
       $("wa-setup-text").innerHTML = dropped
-        ? "Estamos intentando reconectar solos y tus chats se conservan. Si en un par de minutos no vuelve, vincúlalo otra vez."
+        ? "Estamos intentando reconectar solos y tus chats se conservan. Si en un par de minutos no vuelve, vincúlalo otra vez." +
+          lockHint
         : onPhone
-          ? "Conéctalo desde este mismo celular con un código. En un minuto la IA empieza a atender a tus clientes."
-          : "Escanea el código QR con tu celular. En un minuto la IA empieza a atender a tus clientes.";
+          ? "Conéctalo desde este mismo celular con un código." + lockHint
+          : "Escanea el código QR con el celular del negocio." + lockHint;
       $("wa-setup-btn").textContent = onPhone ? "Conectar con código" : "Mostrar código QR";
       $("wa-setup-alt-btn").textContent = onPhone
         ? "Prefiero escanear un código QR"
@@ -1262,11 +1294,166 @@
     $("wa-disconnect-btn")?.classList.toggle("hidden", !connected || !state.canManageGlobal);
     $("wa-unlink-ready-btn")?.classList.toggle("hidden", !connected || !state.canManageGlobal);
     $("wa-reset-chats-btn")?.classList.toggle("hidden", !connected || !state.canConnectWa);
+    updateMetaSetupUI(needsConnect && canLink);
     const cwLink = $("wa-chatwoot-link");
     if (cwLink) {
       const showCw = connected && !!state.wa.chatwoot_inbox_url;
       cwLink.classList.toggle("hidden", !showCw);
       if (showCw) cwLink.href = state.wa.chatwoot_inbox_url;
+    }
+  }
+
+  function planAllowsOfficialWhatsapp() {
+    const features = state.subscription?.plan?.features;
+    return !!(features && features.official_whatsapp_api);
+  }
+
+  function updateMetaSetupUI(showSlot) {
+    const box = $("wa-meta-setup");
+    if (!box) return;
+    const allow = showSlot && planAllowsOfficialWhatsapp() && state.canConnectWa;
+    box.classList.toggle("hidden", !allow);
+  }
+
+  async function connectMetaOfficial() {
+    const phoneId = ($("wa-meta-phone-id")?.value || "").trim();
+    const waba = ($("wa-meta-waba")?.value || "").trim();
+    const token = ($("wa-meta-token")?.value || "").trim();
+    const err = $("wa-setup-error");
+    if (!phoneId || !token) {
+      if (err) {
+        err.textContent = "Faltan phone number ID o access token.";
+        err.classList.remove("hidden");
+      }
+      return;
+    }
+    const btn = $("wa-meta-connect-btn");
+    if (btn) btn.disabled = true;
+    try {
+      const body = {
+        phone_number_id: phoneId,
+        access_token: token,
+      };
+      if (waba) body.waba_id = waba;
+      const wa = await api("/whatsapp/meta/connect", { method: "POST", body }, 60000);
+      state.wa = { ...state.wa, ...wa };
+      if ($("wa-meta-token")) $("wa-meta-token").value = "";
+      if (err) err.classList.add("hidden");
+      renderWaStatus();
+      toast("WhatsApp oficial (Meta) conectado");
+    } catch (e) {
+      if (err) {
+        err.textContent = e?.message || "No se pudo conectar Meta";
+        err.classList.remove("hidden");
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // Embedded Signup (Tech Provider): el cliente conecta desde el panel sin tokens ni IDs.
+  let embeddedConfig = null;
+  let embeddedSession = null; // { phone_number_id, waba_id } desde el evento de Meta
+
+  function loadFacebookSdk(appId, version) {
+    return new Promise((resolve, reject) => {
+      if (window.FB) return resolve(window.FB);
+      window.fbAsyncInit = () => {
+        window.FB.init({ appId, autoLogAppEvents: true, xfbml: false, version });
+        resolve(window.FB);
+      };
+      const s = document.createElement("script");
+      s.async = true;
+      s.defer = true;
+      s.crossOrigin = "anonymous";
+      s.src = "https://connect.facebook.net/es_LA/sdk.js";
+      s.onerror = () => reject(new Error("No se pudo cargar el SDK de Meta"));
+      document.head.appendChild(s);
+    });
+  }
+
+  function listenEmbeddedSessionEvents() {
+    window.addEventListener("message", (event) => {
+      let host = "";
+      try { host = new URL(event.origin).hostname; } catch { return; }
+      if (!/(^|\.)facebook\.com$/.test(host)) return;
+      let data = event.data;
+      if (typeof data === "string") {
+        try { data = JSON.parse(data); } catch { return; }
+      }
+      if (!data || data.type !== "WA_EMBEDDED_SIGNUP") return;
+      if (data.event === "FINISH" && data.data) {
+        embeddedSession = {
+          phone_number_id: data.data.phone_number_id,
+          waba_id: data.data.waba_id,
+        };
+      }
+    });
+  }
+
+  async function initEmbeddedSignup() {
+    const btn = $("wa-embedded-btn");
+    const hint = $("wa-embedded-hint");
+    if (!btn) return;
+    try {
+      embeddedConfig = await api("/whatsapp/meta/embedded/config", { method: "GET" });
+    } catch {
+      embeddedConfig = { enabled: false };
+    }
+    const show = !!embeddedConfig?.enabled;
+    btn.classList.toggle("hidden", !show);
+    hint?.classList.toggle("hidden", !show);
+    if (show) listenEmbeddedSessionEvents();
+  }
+
+  async function connectEmbeddedSignup() {
+    const err = $("wa-setup-error");
+    const btn = $("wa-embedded-btn");
+    if (!embeddedConfig?.enabled) return;
+    if (btn) btn.disabled = true;
+    try {
+      const FB = await loadFacebookSdk(embeddedConfig.app_id, embeddedConfig.graph_api_version || "v21.0");
+      embeddedSession = null;
+      const extras = { setup: {}, sessionInfoVersion: "3" };
+      if (embeddedConfig.feature_type) extras.featureType = embeddedConfig.feature_type;
+      const code = await new Promise((resolve, reject) => {
+        FB.login(
+          (response) => {
+            const c = response?.authResponse?.code;
+            if (c) resolve(c);
+            else reject(new Error("Cancelaste la conexión con Meta"));
+          },
+          {
+            config_id: embeddedConfig.config_id,
+            response_type: "code",
+            override_default_response_type: true,
+            extras,
+          }
+        );
+      });
+      // El evento FINISH de Meta llega poco antes o después del callback; esperamos un poco.
+      for (let i = 0; i < 20 && !embeddedSession; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (!embeddedSession?.phone_number_id || !embeddedSession?.waba_id) {
+        throw new Error("Meta no devolvió el número o la cuenta de WhatsApp. Intenta de nuevo.");
+      }
+      const wa = await api(
+        "/whatsapp/meta/embedded/complete",
+        { method: "POST", body: { code, ...embeddedSession } },
+        60000
+      );
+      state.wa = { ...state.wa, ...wa };
+      if (err) err.classList.add("hidden");
+      renderWaStatus();
+      toast("WhatsApp Business conectado");
+    } catch (e) {
+      if (err) {
+        err.textContent = e?.message || "No se pudo conectar con Meta";
+        err.classList.remove("hidden");
+      }
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1366,6 +1553,10 @@
   }
 
   function connectWhatsApp(mode = preferredWaMode()) {
+    if (!state.canConnectWa) {
+      alert("Solo el dueño de la cuenta puede vincular WhatsApp, y debe usar el número de la empresa.");
+      return Promise.resolve();
+    }
     if (waConnectInFlight) {
       $("qr-modal").classList.remove("hidden");
       return waConnectInFlight;
@@ -1481,6 +1672,109 @@
     $("chat-avatar").outerHTML = avatarHtml(convTitle(conv), "avatar chat-avatar").replace("<span ", '<span id="chat-avatar" ');
     applyChatContactPhone(conv);
     syncChatToggles(conv);
+    syncAssigneeUI(conv);
+  }
+
+  function assigneeFirstName(name) {
+    return String(name || "").trim().split(/\s+/)[0] || "";
+  }
+
+  function assigneeChipHtml(name, color) {
+    const label = assigneeFirstName(name);
+    if (!label) return "";
+    const bg = color || "#6d7080";
+    return `<span class="assignee-chip" style="--assignee-color:${escapeHtml(bg)}">${escapeHtml(label)}</span>`;
+  }
+
+  async function loadTeamUsers() {
+    try {
+      const rows = await api("/users");
+      state.teamUsers = (rows || []).filter((u) => u.is_active);
+    } catch {
+      state.teamUsers = [];
+    }
+  }
+
+  function syncAssigneeUI(conv) {
+    const wrap = $("chat-assignee");
+    const chip = $("chat-assignee-chip");
+    const claimBtn = $("chat-claim-btn");
+    const pick = $("chat-assignee-pick");
+    const select = $("chat-assignee-select");
+    if (!wrap || !chip || !claimBtn || !pick || !select) return;
+    // Solo Costuras (u otro negocio con feature): resto = 1 dueño, sin marca de asesoras.
+    if (!state.chatAssignees) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    if (!conv) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    const assignedId = conv.assigned_user_id || null;
+    const name = conv.assignee_name || "";
+    const color = conv.assignee_color || "";
+    if (assignedId && name) {
+      chip.className = "assignee-chip";
+      chip.style.setProperty("--assignee-color", color || "#6d7080");
+      chip.textContent = assigneeFirstName(name);
+      chip.classList.remove("hidden");
+    } else {
+      chip.textContent = "Sin marcar";
+      chip.className = "assignee-chip assignee-chip-empty";
+      chip.style.removeProperty("--assignee-color");
+      chip.classList.remove("hidden");
+    }
+    // Pegajoso: si ya hay marca, solo el chip. Libre: asesora «Es mío»; dueño elige Dayana/Milena.
+    const isAgent = state.user?.role === "agent";
+    const canClaimSelf = state.canWrite && !assignedId && isAgent;
+    claimBtn.classList.toggle("hidden", !canClaimSelf);
+    select.classList.add("hidden");
+    select.innerHTML = "";
+    if (state.canManageGlobal && !assignedId) {
+      const agents = (state.teamUsers || []).filter((u) => u.role === "agent");
+      pick.classList.toggle("hidden", !agents.length);
+      pick.innerHTML = agents
+        .map(
+          (u) =>
+            `<button type="button" class="assignee-pick-btn" data-user-id="${escapeHtml(u.id)}" style="--assignee-color:${escapeHtml(
+              u.color || "#6d7080"
+            )}">${escapeHtml(assigneeFirstName(u.full_name) || u.email)}</button>`
+        )
+        .join("");
+    } else {
+      pick.classList.add("hidden");
+      pick.innerHTML = "";
+    }
+  }
+
+  async function claimActiveChat() {
+    if (!state.activeId || !state.user?.id || state.user.role !== "agent") return;
+    await assignFreeChat(state.user.id);
+  }
+
+  async function assignFreeChat(userId) {
+    if (!state.activeId || !userId) return;
+    const current = state.conversations.find((c) => c.id === state.activeId);
+    if (current?.assigned_user_id) {
+      syncAssigneeUI(current);
+      alert("Este chat ya está marcado y no se puede cambiar");
+      return;
+    }
+    try {
+      const updated = await api(`/conversations/${state.activeId}/assignee`, {
+        method: "PATCH",
+        body: JSON.stringify({ user_id: userId }),
+      });
+      upsertConversation(updated);
+      if (updated.id === state.activeId) syncAssigneeUI(updated);
+      renderConversationList();
+    } catch (err) {
+      alert(err.message || "No se pudo marcar el chat");
+      const conv = state.conversations.find((c) => c.id === state.activeId);
+      if (conv) syncAssigneeUI(conv);
+    }
   }
 
   function convDisplayPhone(c) {
@@ -1591,7 +1885,6 @@
     const missing = readiness.items.filter((i) => !i.done);
     const started = missing.length < readiness.total;
     const tips = state.aiProfile.tips || [];
-    const ownNumber = tips.some((t) => t.key === "alerts-own");
     return [
       {
         key: "wa",
@@ -1616,18 +1909,6 @@
         doneText: state.tenant?.ai_global_enabled ? "Tu negocio quedó listo y tu IA está encendida" : "Tu negocio quedó listo",
         cta: started ? "Seguir" : "Empezar",
         run: () => goToReadinessField(missing[0]?.field || "biz-products"),
-      },
-      {
-        key: "alerts",
-        title: "¿A dónde te avisamos?",
-        minutes: 0.5,
-        text: ownNumber
-          ? "Pusiste el número del negocio y así el aviso no suena. Pon tu WhatsApp personal."
-          : "Tu WhatsApp personal. Te escribimos cuando alguien quiera comprar.",
-        done: state.onboarding.alertCount > 0 && !ownNumber,
-        doneText: "Ya sabemos a dónde avisarte",
-        cta: ownNumber ? "Cambiar número" : "Poner mi número",
-        run: () => goToReadinessField("alert-recipients"),
       },
       {
         key: "try",
@@ -1874,7 +2155,7 @@
       {
         key: "hello",
         title: "Hola, soy Omi",
-        text: "En 10 minutos dejamos tu IA vendiendo: conectas WhatsApp, le cuentas qué vendes y cómo te pagan, subes tus productos con foto, pones tu número para los avisos y la pruebas tú primero.",
+        text: "En 10 minutos dejamos tu IA vendiendo: conectas WhatsApp, le cuentas qué vendes y cómo te pagan, subes tus productos con foto y la pruebas tú primero.",
         next: "Empezar",
       },
     ];
@@ -1905,15 +2186,6 @@
       title: "Sube lo que vendes, con foto",
       text: "Un producto por cada cosa que vendes (no «Ropa» en general), con su precio y al menos una foto. Cuando un cliente pida verlo, la IA se la manda sola. Si solo das servicios, sigue.",
       done: () => (state.products || []).some((x) => (x.photos || []).length),
-    });
-    steps.push({
-      key: "alerts",
-      mode: "ai",
-      target: () => $("alerts-card"),
-      focus: () => $("alert-recipients")?.querySelector("input[type=tel], input[type=text], input"),
-      title: "Tu WhatsApp personal",
-      text: "Pon el número donde quieres que te avisen — no el del negocio — y toca «Guardar». Así no se te enfría un cliente.",
-      done: () => state.onboarding.alertCount > 0,
     });
     if (state.onboarding.bookingAllowed !== false) {
       steps.push({
@@ -2622,6 +2894,9 @@
       if (c.imported_legacy && !c.bait_sent) tags.push('<span class="personal-tag">personal</span>');
       if (c.mode === "manual") tags.push('<span class="mode-tag">manual</span>');
       if (c.ai_active && aiAllowedInChat(c)) tags.push('<span class="ai-tag">IA</span>');
+      if (state.chatAssignees && c.assigned_user_id && c.assignee_name) {
+        tags.push(assigneeChipHtml(c.assignee_name, c.assignee_color));
+      }
       const subtitle = convSubtitle(c);
       const title = convTitle(c);
       li.classList.toggle("has-unread", Boolean(c.unread_count));
@@ -4324,6 +4599,7 @@
     if (state.tenant) state.tenant.business_name = name;
     $("business-name-cta").classList.toggle("hidden", !isPlaceholder || !state.canManageGlobal);
     document.querySelector(".topbar")?.classList.toggle("has-placeholder-name", !!isPlaceholder && state.canManageGlobal);
+    if (state.user) applyUserFromMe(state.user);
   }
 
   function openBusinessNameSetup() {
@@ -4374,7 +4650,7 @@
         ? "Tiene lo que necesita para responder y cerrar sin dejar a nadie esperando. Si te preguntan algo nuevo, te lo anotamos abajo para que se lo enseñes."
         : state.tenant?.ai_autostart_pending
           ? "Al completarlos, tu IA se enciende sola y empieza a vender."
-          : "Con estos datos tu IA responde y cierra la venta sin decir «te confirmo». Complétalos para poder encenderla.";
+          : "Con estos datos tu IA cotiza mejor. Puedes encenderla ya; lo que falte se completa cuando puedas.";
       const nextItem = r.items.find((i) => !i.done);
       $("ai-ready-list").innerHTML = r.items
         .map(
@@ -4577,8 +4853,7 @@
   }
 
   function renderAvisosDot() {
-    const ownNumber = (state.aiProfile?.tips || []).some((t) => t.key === "alerts-own");
-    $("ai-avisos-dot").classList.toggle("hidden", !(ownNumber || state.onboarding.alertCount === 0));
+    $("ai-avisos-dot")?.classList.add("hidden");
     renderAiList();
   }
 
@@ -6725,12 +7000,7 @@
         action: canEdit ? { label: "Volver a la IA", run: () => setManualMode(false) } : null,
       };
     }
-    if (state.canManageGlobal && state.aiProfile?.readiness && !state.aiProfile.readiness.ready) {
-      return {
-        text: "A tu IA le faltan datos del negocio.",
-        action: { label: "Completar", run: () => goToReadinessField(missingReadiness()[0]?.field || null) },
-      };
-    }
+    // Checklist incompleto ya no bloquea la IA; solo orienta en Personalizar IA.
     return null;
   }
 
@@ -6941,6 +7211,7 @@
     $("chat-avatar").outerHTML = avatarHtml(convTitle(conv), "avatar chat-avatar").replace("<span ", '<span id="chat-avatar" ');
     applyChatContactPhone(conv);
     syncChatToggles(conv);
+    syncAssigneeUI(conv);
     renderConversationList();
     renderQuickShortcuts();
     renderStatusStrip();
@@ -6995,9 +7266,11 @@
         api("/subscriptions/me").catch(() => null),
       ]);
       await loadQuickShortcuts().catch(() => {});
+      loadTeamUsers().catch(() => {});
       loadOnboardingStatus();
 
       state.tenant = tenant;
+      state.chatAssignees = !!tenant?.chat_assignees_enabled;
       state.aiStatus = aiStatus;
       state.aiProfile = bizProfile;
       state.subscription = subscription;
@@ -7577,6 +7850,15 @@
     e.preventDefault();
     connectWhatsApp(preferredWaMode() === "code" ? "qr" : "code");
   });
+  $("wa-meta-connect-btn")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    connectMetaOfficial();
+  });
+  $("wa-embedded-btn")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    connectEmbeddedSignup();
+  });
+  initEmbeddedSignup();
   $("qr-mode-switch").addEventListener("click", () => {
     connectWhatsApp(waLink.mode === "code" ? "qr" : "code");
   });
@@ -8867,6 +9149,12 @@
 
   $("mark-interested-btn").addEventListener("click", () => setConversationInterest("interested"));
   $("mark-not-interested-btn").addEventListener("click", () => setConversationInterest("not_interested"));
+  $("chat-claim-btn")?.addEventListener("click", () => claimActiveChat());
+  $("chat-assignee-pick")?.addEventListener("click", (e) => {
+    const btn = e.target.closest?.(".assignee-pick-btn");
+    if (!btn?.dataset?.userId) return;
+    assignFreeChat(btn.dataset.userId);
+  });
   $("chat-memory-view").addEventListener("click", () => editChatMemory(true));
   $("chat-memory-cancel").addEventListener("click", () => editChatMemory(false));
   $("chat-memory-form").addEventListener("submit", saveChatMemory);
@@ -8892,18 +9180,20 @@
   $("toggle-ai-global").addEventListener("change", syncAiSwitchLabel);
   $("toggle-ai-global").addEventListener("change", async (e) => {
     if (!state.canManageGlobal) return;
-    if (e.target.checked && missingReadiness().length) {
-      e.target.checked = false;
-      goToReadinessField(null);
-      return;
-    }
+    const turningOn = !!e.target.checked;
     try {
       const tenant = await api("/tenants/me", {
         method: "PATCH",
-        body: JSON.stringify({ ai_global_enabled: e.target.checked }),
+        body: JSON.stringify({ ai_global_enabled: turningOn }),
       });
       state.tenant = tenant;
       onAiGlobalChanged(tenant.ai_global_enabled);
+      if (turningOn && missingReadiness().length) {
+        toast("IA encendida. Si quieres, completa lo que falta en Personalizar IA para cotizar mejor.", {
+          tone: "ok",
+          duration: 5000,
+        });
+      }
     } catch (err) {
       alert(err.message);
       e.target.checked = !e.target.checked;

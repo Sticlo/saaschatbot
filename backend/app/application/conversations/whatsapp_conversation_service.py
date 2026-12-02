@@ -16,10 +16,15 @@ log = logging.getLogger(__name__)
 
 
 def begin_whatsapp_connection(session: WhatsAppSession, *, owner_jid: Optional[str] = None) -> UUID:
-    """Nueva vinculación QR — los chats anteriores no aplican a esta sesión."""
-    connection_id = uuid.uuid4()
+    """Vinculación QR.
+
+    Reutiliza la identidad lógica de la conexión para que una caída o nuevo QR del mismo número
+    no esconda los chats ni las asignaciones de asesoras que viven en Omitel.
+    """
+    connection_id = session.active_connection_id or uuid.uuid4()
     session.active_connection_id = connection_id
-    session.connection_started_at = datetime.now(timezone.utc)
+    if session.connection_started_at is None:
+        session.connection_started_at = datetime.now(timezone.utc)
     if owner_jid:
         session.bound_owner_jid = str(owner_jid)
     return connection_id

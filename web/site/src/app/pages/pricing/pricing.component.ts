@@ -62,14 +62,16 @@ export class PricingComponent implements OnInit, OnDestroy {
     'Sin tarjeta de crédito',
   ];
 
-  readonly officialApiFeatures: string[] = [
-    'Conexión oficial de WhatsApp (Meta)',
-    'Envíos masivos con plantillas aprobadas por Meta',
-    'Implementación y precio según tu operación',
+  readonly voiceAddonCop = 500_000;
+
+  readonly voiceAddonFeatures: string[] = [
+    'Asesor de IA que contesta llamadas por WhatsApp',
+    'Tipo call center: atiende, califica y agenda mientras hablan',
+    'Se suma a Normal, Pro o Blindado (+$500.000/mes)',
   ];
 
-  readonly officialApiHref = whatsappUrl(
-    'Hola, me interesa Omitel con la API oficial de WhatsApp para mi empresa.',
+  readonly voiceAddonHref = whatsappUrl(
+    'Hola, quiero el add-on de Asesor de llamadas (+$500.000/mes) en mi plan Omitel.',
   );
 
   ngOnInit(): void {
@@ -197,19 +199,55 @@ export class PricingComponent implements OnInit, OnDestroy {
     }).format(value);
   }
 
-  ribbonLabel(_plan: Plan): string | null {
-    return 'Todo incluido';
+  isFeatured(plan: Plan): boolean {
+    return plan.slug === 'pro-unrestricted';
   }
 
-  referencePrice(_plan: Plan): number | null {
-    return 250_000;
+  ribbonLabel(plan: Plan): string | null {
+    if (plan.slug === 'pro-unrestricted') return 'Sin censura';
+    if (plan.slug === 'pro' && this.isSetupFree(plan)) return 'Montaje gratis';
+    if (plan.slug === 'blindado') return 'API oficial';
+    return null;
   }
 
-  discountLabel(plan: Plan): string | null {
-    const ref = this.referencePrice(plan);
-    if (!ref || ref <= plan.price_cop) return null;
-    const pct = Math.round((1 - plan.price_cop / ref) * 100);
-    return `${pct}% dto.`;
+  setupFeeCop(plan: Plan): number | null {
+    const raw = plan.features?.['setup_fee_cop'];
+    return typeof raw === 'number' ? raw : null;
+  }
+
+  isSetupFree(plan: Plan): boolean {
+    const fee = this.setupFeeCop(plan);
+    return fee !== null && fee <= 0;
+  }
+
+  isSetupOptional(plan: Plan): boolean {
+    return !!plan.features?.['setup_fee_optional'];
+  }
+
+  showSetupFee(plan: Plan): boolean {
+    const label = plan.features?.['setup_fee_label'];
+    return typeof label === 'string' && !!label.trim();
+  }
+
+  setupFeeLabel(plan: Plan): string {
+    const label = plan.features?.['setup_fee_label'];
+    if (typeof label === 'string' && label.trim()) return label;
+    const fee = this.setupFeeCop(plan);
+    if (fee === null) return 'Según operación';
+    return fee <= 0 ? 'Gratis en promoción' : this.formatCop(fee);
+  }
+
+  planExtraNote(plan: Plan): string | null {
+    if (plan.slug === 'blindado') {
+      return 'A partir de 1.000 chats/día: costos por mensaje adicionales (Meta).';
+    }
+    return null;
+  }
+
+  featuresFor(plan: Plan): PlanFeature[] {
+    if (plan.slug === 'blindado') return this.featuresBlindado;
+    if (plan.slug === 'pro-unrestricted') return this.featuresPro;
+    return this.featuresNormal;
   }
 
   ctaLabel(plan: Plan): string {
@@ -255,8 +293,14 @@ export class PricingComponent implements OnInit, OnDestroy {
 
   private manualActivationUrl(plan: Plan): string {
     const account = this.userEmail ? ` Mi cuenta es ${this.userEmail}.` : '';
+    let setup = '';
+    if (this.showSetupFee(plan)) {
+      setup = this.isSetupOptional(plan)
+        ? ` Montaje: ${this.setupFeeLabel(plan)}.`
+        : ` + ${this.setupFeeLabel(plan)} de montaje.`;
+    }
     return whatsappUrl(
-      `Hola, quiero activar el ${plan.name} de Omitel (${this.formatCop(plan.price_cop)}/mes).${account} ¿Cómo pago?`,
+      `Hola, quiero activar el plan ${plan.name} de Omitel (${this.formatCop(plan.price_cop)}/mes).${setup}${account} ¿Cómo pago?`,
     );
   }
 
@@ -343,18 +387,31 @@ export class PricingComponent implements OnInit, OnDestroy {
     return false;
   }
 
-  readonly features: PlanFeature[] = [
+  readonly featuresNormal: PlanFeature[] = [
     { text: 'Panel de chats en tiempo real' },
-    { text: 'IA que saluda, responde dudas y conoce tus productos' },
+    { text: 'IA que saluda, responde y conoce tus productos' },
     { text: 'Respuestas de IA ilimitadas', highlight: true },
     { text: 'Te avisa quién quiere comprar — tú cierras' },
-    { text: 'Envía tu catálogo o menú en PDF o foto', highlight: true },
-    { text: 'Agenda citas y reservas por ti (si la activas)', highlight: true },
-    { text: 'Personalizar la IA con tu negocio' },
-    { text: 'Atajos: menú, precios, fotos' },
-    { text: 'Clasificación de clientes ilimitada' },
+    { text: 'Catálogo, atajos y citas' },
     { text: 'Hasta 5 usuarios · 1 WhatsApp' },
-    { text: 'Onboarding guiado y soporte prioritario' },
+    { text: 'Montaje gratis en promoción', highlight: true, tag: 'Promo' },
+  ];
+
+  readonly featuresPro: PlanFeature[] = [
+    { text: 'Todo lo del plan Normal' },
+    { text: 'IA sin censura al responder', highlight: true },
+    { text: 'Vende con el tono y el contenido que tu negocio necesita' },
+    { text: 'Hasta 15 usuarios · 1 WhatsApp' },
+    { text: 'Montaje con nosotros opcional ($400.000 pago único)', highlight: true, tag: 'Opcional' },
+  ];
+
+  readonly featuresBlindado: PlanFeature[] = [
+    { text: 'API oficial de WhatsApp (Meta)', highlight: true },
+    { text: 'Más estable y seguro para alto volumen' },
+    { text: '$2.600.000 /mes del plan' },
+    { text: 'Desde 1.000 chats/día: costos por mensaje adicionales', highlight: true },
+    { text: 'Hasta 50 usuarios' },
+    { text: 'Soporte prioritario' },
   ];
 
   private fallbackPlans(): Plan[] {
@@ -362,9 +419,9 @@ export class PricingComponent implements OnInit, OnDestroy {
       {
         id: 'pro',
         slug: 'pro',
-        name: 'Plan Pro',
+        name: 'Normal',
         description:
-          'Todo Omitel incluido: IA sin límite que atiende tu WhatsApp, catálogo, citas, equipo de hasta 5 personas y soporte prioritario.',
+          'Omitel completo para atender WhatsApp con IA. Montaje gratis en promoción.',
         price_cop: 200_000,
         price_usd_cents: 5000,
         trial_bait_limit: 10,
@@ -377,10 +434,55 @@ export class PricingComponent implements OnInit, OnDestroy {
           maps_scraper: true,
           priority_support: true,
           realtime_panel: true,
+          setup_fee_cop: 0,
+          setup_fee_label: 'Gratis en promoción',
         },
         is_active: true,
         is_public: true,
         sort_order: 0,
+      },
+      {
+        id: 'pro-unrestricted',
+        slug: 'pro-unrestricted',
+        name: 'Pro sin restricciones',
+        description:
+          'La IA responde sin censura. Montaje con nosotros opcional (pago único).',
+        price_cop: 800_000,
+        price_usd_cents: 20000,
+        trial_bait_limit: 10,
+        daily_bait_limit: 100,
+        max_team_members: 15,
+        features: {
+          setup_fee_cop: 400_000,
+          setup_fee_optional: true,
+          setup_fee_label: 'Opcional · $400.000 pago único',
+          unrestricted: true,
+          uncensored_ai: true,
+        },
+        is_active: true,
+        is_public: true,
+        sort_order: 1,
+      },
+      {
+        id: 'blindado',
+        slug: 'blindado',
+        name: 'Blindado',
+        description:
+          'API oficial de WhatsApp. A partir de 1.000 chats/día aplican costos por mensaje.',
+        price_cop: 2_600_000,
+        price_usd_cents: 65000,
+        trial_bait_limit: 10,
+        daily_bait_limit: 100,
+        max_team_members: 50,
+        features: {
+          setup_fee_label: 'Según operación',
+          setup_fee_optional: true,
+          official_whatsapp_api: true,
+          message_costs_above_daily_chats: 1000,
+        },
+        is_active: true,
+        is_public: true,
+        sort_order: 2,
       },
     ];
   }

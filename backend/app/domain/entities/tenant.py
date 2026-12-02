@@ -31,6 +31,9 @@ class Tenant(Base):
     whatsapp_status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=WhatsAppStatus.DISCONNECTED.value
     )
+    # Único celular permitido para Omitel. Si alguien escanea otro (p. ej. personal de un asesor),
+    # se rechaza el vínculo. Se fija en la primera conexión exitosa o a mano (ops).
+    whatsapp_phone_lock: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     daily_bait_limit: Mapped[int] = mapped_column(nullable=False, default=10)
     trial_bait_used: Mapped[int] = mapped_column(nullable=False, default=0)
     disclaimer_accepted_at: Mapped[Optional[datetime]] = mapped_column(

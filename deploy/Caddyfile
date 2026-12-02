@@ -1,5 +1,10 @@
 {
 	email {$ACME_EMAIL}
+	# Sin HTTP/3 (QUIC): en algunas redes de Colombia falla a mitad de app.js
+	# (net::ERR_QUIC_PROTOCOL_ERROR) y el panel queda a medias (avatar en "O", sin API).
+	servers {
+		protocols h1 h2
+	}
 }
 
 # API + panel. La landing (www.omitel.net) vive en Cloudflare Workers.
@@ -11,6 +16,28 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
+		# Quita el anuncio de HTTP/3 que el navegador pudo cachear.
+		-Alt-Svc
+		Alt-Svc "clear"
+		-Server
+	}
+
+	reverse_proxy api:8000
+}
+
+# Piloto Meta Cloud API (misma API/DB). DNS A → mismo IP que app.omitel.net.
+# En Meta (modo desarrollo) apunta el webhook aquí antes de usarlo en producción pública:
+#   https://staging.omitel.net/webhooks/meta
+{$STAGING_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Alt-Svc
+		Alt-Svc "clear"
 		-Server
 	}
 

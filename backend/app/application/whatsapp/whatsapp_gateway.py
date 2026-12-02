@@ -65,6 +65,33 @@ def active_provider_label() -> str:
     return "waha" if uses_waha() else "evolution"
 
 
+def _session_is_meta(session: Any) -> bool:
+    if session is None:
+        return False
+    return str(getattr(session, "provider", "") or "").strip().lower() == "meta"
+
+
+def _meta_send_text(session: Any, recipient: str, text: str, *, quoted: dict | None = None) -> dict:
+    from app.application.whatsapp.meta_cloud_service import meta_creds
+    from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
+
+    phone_number_id, token = meta_creds(session)
+    quoted_wamid = ""
+    if isinstance(quoted, dict):
+        key = quoted.get("key") if isinstance(quoted.get("key"), dict) else {}
+        quoted_wamid = str(key.get("id") or quoted.get("id") or "")
+    try:
+        return meta_cloud_client.send_text(
+            phone_number_id=phone_number_id,
+            access_token=token,
+            to=recipient,
+            text=text,
+            quoted_wamid=quoted_wamid,
+        )
+    except MetaCloudAPIError as exc:
+        raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
+
+
 def instance_exists(name: str) -> bool:
     if uses_waha():
         from app.infrastructure.waha.waha_client import WahaAPIError, waha_client
@@ -241,8 +268,16 @@ def connection_state(name: str) -> dict:
 
 
 def send_text(
-    session_name: str, recipient: str, text: str, *, typing_ms: int = 0, quoted: dict | None = None
+    session_name: str,
+    recipient: str,
+    text: str,
+    *,
+    typing_ms: int = 0,
+    quoted: dict | None = None,
+    session: Any = None,
 ) -> dict:
+    if _session_is_meta(session):
+        return _meta_send_text(session, recipient, text, quoted=quoted)
     if uses_waha():
         from app.infrastructure.waha.waha_client import WahaAPIError, waha_client
         from app.shared.core.phone import phone_to_evolution_number
@@ -262,8 +297,8 @@ def send_text(
         raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
 
 
-def send_typing(session_name: str, remote_jid: str, *, delay_ms: int) -> None:
-    if uses_waha():
+def send_typing(session_name: str, remote_jid: str, *, delay_ms: int, session: Any = None) -> None:
+    if _session_is_meta(session) or uses_waha():
         return
     from app.infrastructure.evolution.evolution_client import EvolutionAPIError, evolution_client
 
@@ -273,8 +308,27 @@ def send_typing(session_name: str, remote_jid: str, *, delay_ms: int) -> None:
         raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
 
 
-def mark_read(session_name: str, remote_jid: str, message_ids: list[str]) -> None:
-    if uses_waha() or not message_ids:
+def mark_read(
+    session_name: str, remote_jid: str, message_ids: list[str], *, session: Any = None
+) -> None:
+    if not message_ids:
+        return
+    if _session_is_meta(session):
+        from app.application.whatsapp.meta_cloud_service import meta_creds
+        from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
+
+        try:
+            phone_number_id, token = meta_creds(session)
+            # Cloud API marca leído de a uno (el más reciente basta).
+            meta_cloud_client.mark_as_read(
+                phone_number_id=phone_number_id,
+                access_token=token,
+                message_id=str(message_ids[-1]),
+            )
+        except MetaCloudAPIError as exc:
+            raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
+        return
+    if uses_waha():
         return
     from app.infrastructure.evolution.evolution_client import EvolutionAPIError, evolution_client
 
@@ -301,7 +355,25 @@ def send_image(
     mimetype: str,
     filename: str,
     caption: str = "",
+    session: Any = None,
 ) -> dict:
+    if _session_is_meta(session):
+        from app.application.whatsapp.meta_cloud_service import meta_creds
+        from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
+
+        phone_number_id, token = meta_creds(session)
+        try:
+            return meta_cloud_client.send_image_b64(
+                phone_number_id=phone_number_id,
+                access_token=token,
+                to=recipient,
+                data_b64=data_b64,
+                mimetype=mimetype,
+                filename=filename,
+                caption=caption,
+            )
+        except MetaCloudAPIError as exc:
+            raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
     if uses_waha():
         from app.infrastructure.waha.waha_client import WahaAPIError, waha_client
 
@@ -340,7 +412,25 @@ def send_document(
     mimetype: str,
     filename: str,
     caption: str = "",
+    session: Any = None,
 ) -> dict:
+    if _session_is_meta(session):
+        from app.application.whatsapp.meta_cloud_service import meta_creds
+        from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
+
+        phone_number_id, token = meta_creds(session)
+        try:
+            return meta_cloud_client.send_document_b64(
+                phone_number_id=phone_number_id,
+                access_token=token,
+                to=recipient,
+                data_b64=data_b64,
+                mimetype=mimetype,
+                filename=filename,
+                caption=caption,
+            )
+        except MetaCloudAPIError as exc:
+            raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
     if uses_waha():
         from app.infrastructure.waha.waha_client import WahaAPIError, waha_client
 
@@ -367,7 +457,24 @@ def send_document(
         raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
 
 
-def send_voice(session_name: str, recipient: str, *, data_b64: str, mimetype: str) -> dict:
+def send_voice(
+    session_name: str, recipient: str, *, data_b64: str, mimetype: str, session: Any = None
+) -> dict:
+    if _session_is_meta(session):
+        from app.application.whatsapp.meta_cloud_service import meta_creds
+        from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
+
+        phone_number_id, token = meta_creds(session)
+        try:
+            return meta_cloud_client.send_audio_b64(
+                phone_number_id=phone_number_id,
+                access_token=token,
+                to=recipient,
+                data_b64=data_b64,
+                mimetype=mimetype,
+            )
+        except MetaCloudAPIError as exc:
+            raise WhatsAppGatewayError(str(exc), exc.status_code) from exc
     if uses_waha():
         from app.infrastructure.waha.waha_client import WahaAPIError, waha_client
 
@@ -392,7 +499,15 @@ def send_buttons(
     description: str,
     footer: str,
     buttons: list[dict],
+    session: Any = None,
 ) -> dict:
+    if _session_is_meta(session):
+        # Cloud API interactive buttons requieren formato distinto; por ahora texto plano.
+        lines = [title, description, footer]
+        for btn in buttons or []:
+            if isinstance(btn, dict):
+                lines.append(f"• {btn.get('displayText') or btn.get('text') or btn.get('id') or ''}")
+        return send_text(session_name, recipient, "\n".join(x for x in lines if x), session=session)
     if uses_waha():
         from app.infrastructure.waha.waha_client import WahaAPIError, waha_client
 

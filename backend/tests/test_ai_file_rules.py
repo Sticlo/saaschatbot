@@ -258,6 +258,179 @@ def test_show_room_without_saying_foto_still_attaches():
     assert video.photo_ref == product_ref(single)
 
 
+def test_verla_mire_arrow_attaches_first_quoted_machine():
+    """«Si me gustaría verla» + «¡Claro! Mire 👇»: adjuntar la máquina que se cotizó primero."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.application.ai.ai_shortcut_service import attach_promised_media
+    from app.application.products.product_service import product_ref
+
+    ks757 = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Fileteadora mecatrónica 5 hilos KANSEW KS757F",
+        photos=["ks757.jpg"],
+    )
+    kt3200 = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Fileteadora 5 hilos 320 KINGTER KT-3200",
+        photos=["kt3200.jpg"],
+    )
+    recent = (
+        "Si me gustaría verla",
+        "Para taller le recomiendo la KANSEW KS757F de 5 hilos, referencia $1.500.000: "
+        "es mecatrónica y resistente. Si quiere algo más económico, la KINGTER KT-3200 "
+        "de 5 hilos queda en $930.000.",
+    )
+    fixed = attach_promised_media(
+        _reply("¡Claro! Mire 👇"),
+        client_text="Si me gustaría verla",
+        products=[ks757, kt3200],
+        shortcuts=[],
+        recent=recent,
+    )
+    assert fixed.photo_ref == product_ref(ks757)
+
+
+def test_wrong_kansew_photo_ref_is_corrected_to_named_model():
+    """Texto dice KS757F pero photo_ref apunta a otra KANSEW: se corrige al modelo nombrado."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.application.ai.ai_shortcut_service import AiGeneratedReply, attach_promised_media
+    from app.application.products.product_service import product_ref
+
+    ks757 = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Fileteadora mecatrónica 5 hilos KANSEW KS757F",
+        photos=["ks757.jpg"],
+    )
+    plana = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Máquina plana electrónica liviana con motor paso a paso KANSEW KS-558D4",
+        photos=["plana.jpg"],
+    )
+    wrong = AiGeneratedReply(
+        message="Disculpe la demora. Le paso de nuevo la foto de la fileteadora KANSEW KS757F 👇",
+        photo_ref=product_ref(plana),
+    )
+    fixed = attach_promised_media(
+        wrong,
+        client_text="Aún no me a llegado la foto delante máquina",
+        products=[plana, ks757],
+        shortcuts=[],
+    )
+    assert fixed.photo_ref == product_ref(ks757)
+
+
+def test_named_model_without_photo_does_not_send_similar_other_brand():
+    """KS20U53D (KANSEW) sin foto: no mandar la KINGTER KT-20U53D aunque se parezca."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.application.ai.ai_shortcut_service import AiGeneratedReply, attach_promised_media
+    from app.application.products.product_service import product_ref
+
+    kansew = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Máquina 20U mecatrónica KANSEW KS20U53D",
+        photos=[],
+    )
+    kingter = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Zigzadora lubricación manual KINGTER KT-20U53D",
+        photos=["kingter.jpg"],
+    )
+    recent = (
+        "puedes pasarme una foto?",
+        "La 20U mecatrónica KANSEW KS20U53D está en $1.500.000, plana de uso industrial.",
+    )
+    # Caso 1: IA promete foto sin photo_ref
+    promised = attach_promised_media(
+        _reply("Claro, mire 👇"),
+        client_text="puedes pasarme una foto?",
+        products=[kansew, kingter],
+        shortcuts=[],
+        recent=recent,
+    )
+    assert promised.photo_ref is None
+    assert "no tiene foto" in promised.message.lower()
+    assert "KS20U53D" in promised.message or "KANSEW" in promised.message
+
+    # Caso 2: IA manda photo_ref de la KINGTER por error
+    wrong = AiGeneratedReply(
+        message="Claro, mire 👇",
+        photo_ref=product_ref(kingter),
+    )
+    fixed = attach_promised_media(
+        wrong,
+        client_text="puedes pasarme una foto?",
+        products=[kansew, kingter],
+        shortcuts=[],
+        recent=recent,
+    )
+    assert fixed.photo_ref is None
+    assert "no tiene foto" in fixed.message.lower()
+
+
+def test_singer_catalog_request_does_not_send_other_brands():
+    """Pidió catálogo Singer + photo_ref=todas: solo Singer, nunca KANSEW/JACK."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.application.ai.ai_shortcut_service import (
+        AiGeneratedReply,
+        attach_promised_media,
+        brand_photos_ref,
+        parse_brand_photos_ref,
+    )
+    from app.application.products.product_service import product_ref
+
+    singer_a = SimpleNamespace(id=uuid.uuid4(), name="Máquina familiar Singer M1505", photos=["s1.jpg"])
+    singer_b = SimpleNamespace(id=uuid.uuid4(), name="Fileteadora Singer S0105", photos=["s2.jpg"])
+    kansew = SimpleNamespace(id=uuid.uuid4(), name="Cortadora vertical KANSEW", photos=["k.jpg"])
+    jack = SimpleNamespace(id=uuid.uuid4(), name="Plana electrónica JACK A4C", photos=["j.jpg"])
+    catalog = [kansew, jack, singer_a, singer_b]
+
+    # Caso real Costuras: la IA puso "todas" y salieron KANSEW/JACK primero.
+    fixed = attach_promised_media(
+        AiGeneratedReply(
+            message=(
+                "¡Claro! Le comparto las Singer que tenemos 👇\n"
+                "Familiares: M1505. Fileteadoras: S0105."
+            ),
+            photo_ref="todas",
+        ),
+        client_text="para ver los catálogos de la máquina Singer de coser",
+        products=catalog,
+        shortcuts=[],
+    )
+    assert parse_brand_photos_ref(fixed.photo_ref) == "singer"
+    assert fixed.photo_ref == brand_photos_ref("singer")
+
+    # Sin photo_ref pero con 👇: igual se limita a Singer.
+    inferred = attach_promised_media(
+        _reply("¡Claro! Le comparto las Singer 👇"),
+        client_text="quiero ver el catálogo Singer",
+        products=catalog,
+        shortcuts=[],
+    )
+    assert parse_brand_photos_ref(inferred.photo_ref) == "singer"
+
+    # photo_ref de otra marca: se corrige a Singer.
+    wrong = attach_promised_media(
+        AiGeneratedReply(message="Le paso Singer 👇", photo_ref=product_ref(kansew)),
+        client_text="catálogo Singer por favor",
+        products=catalog,
+        shortcuts=[],
+    )
+    assert wrong.photo_ref != product_ref(kansew)
+    assert parse_brand_photos_ref(wrong.photo_ref) == "singer" or wrong.photo_ref in {
+        product_ref(singer_a),
+        product_ref(singer_b),
+    }
+
+
 def test_payment_arrow_does_not_attach_room_photos():
     import uuid
     from types import SimpleNamespace
@@ -325,6 +498,65 @@ def test_a_written_price_is_not_mistaken_for_a_file():
 
     reply = _reply("Aquí tienes: la opción 2 vale $450.000 e incluye 2 recreadores.")
     assert attach_promised_media(reply, client_text="cuanto vale la 2", products=[], shortcuts=FILES) == reply
+
+
+def test_abono_question_does_not_resend_service_pdf():
+    """Rino: «¿hay que dejar abono?» → texto sí; PDF de animación no."""
+    from app.application.ai.ai_shortcut_service import AiGeneratedReply, attach_promised_media
+
+    animacion = {
+        "id": "ae76",
+        "label": "animacion infantil",
+        "type": "document",
+        "file_path": "t/anim.pdf",
+        "file_name": "ANIMACION INFANTIL 2026_compressed.pdf",
+    }
+    baby = {
+        "id": "b785",
+        "label": "baby shower",
+        "type": "document",
+        "file_path": "t/baby.pdf",
+    }
+    conditions = {
+        "id": "cond",
+        "label": "Condiciones de reserva",
+        "type": "text",
+        "content": "Para separar se pide abono de $40.000",
+    }
+    shortcuts = [animacion, baby, conditions]
+
+    # Caso real: IA pone shortcut_id del PDF al responder el abono.
+    with_pdf = attach_promised_media(
+        AiGeneratedReply(
+            message="Sí, para separar se pide un abono de $40.000 y el saldo el día del evento.",
+            shortcut_id="ae76",
+        ),
+        client_text="¿Tendría que dejar algún abono?",
+        products=[],
+        shortcuts=shortcuts,
+    )
+    assert with_pdf.shortcut_id is None
+    assert "40.000" in with_pdf.message
+
+    # «De cuanto el abono» tampoco debe inferir el PDF por la palabra animación en el texto.
+    inferred = attach_promised_media(
+        _reply(
+            "Para la opción 1 de animación el abono es de $20.000. Te lo envío 👇"
+        ),
+        client_text="De cuanto el abono",
+        products=[],
+        shortcuts=shortcuts,
+    )
+    assert inferred.shortcut_id is None
+
+    # Si pide el PDF explícito, sí se puede adjuntar.
+    wants_pdf = attach_promised_media(
+        AiGeneratedReply(message="Claro, te paso el portafolio 👇", shortcut_id="ae76"),
+        client_text="mándame el pdf de animación otra vez",
+        products=[],
+        shortcuts=shortcuts,
+    )
+    assert wants_pdf.shortcut_id == "ae76"
 
 
 def test_file_without_text_never_shows_json_to_the_client():

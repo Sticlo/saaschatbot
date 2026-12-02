@@ -36,6 +36,8 @@ class User(Base):
     oauth_provider: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     oauth_subject: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # Color del panel para marcar chats (#RRGGBB). Null = sin color.
+    color: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)
     role: Mapped[str] = mapped_column(
         String(20), nullable=False, default=UserRole.AGENT.value
     )

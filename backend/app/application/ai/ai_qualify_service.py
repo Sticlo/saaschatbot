@@ -160,7 +160,15 @@ def build_qualify_system_prompt(
         )
 
     if is_first_contact:
-        base += "\n\nEs el primer mensaje del contacto — incluye un saludo breve de bienvenida."
+        # Chat vacío en Omitel ≠ primer contacto real: el asesor pudo llevar la venta en el celular
+        # y el webhook solo trajo este mensaje (caso Beatriz / Impacto Óptica).
+        base += (
+            "\n\nSi el mensaje del cliente es un saludo o abre la consulta (hola, buenas, busco gafas…), "
+            "incluye un saludo breve. "
+            "Si el mensaje CONTINÚA una venta o trámite (contado, fórmula, transferencia, «lo que diga…», "
+            "precios ya hablados, «sí quiero esa»), NO digas Bienvenida ni reinicies: responde solo a eso, "
+            "como si la conversación ya viniera de antes. Nunca digas que es una prueba."
+        )
     return append_shortcuts_instructions(base, shortcuts or [])
 
 

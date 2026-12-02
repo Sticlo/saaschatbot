@@ -81,7 +81,7 @@ def test_history_shows_image_description():
     rows = [_msg("[image]", "Menú con hamburguesa a $25.000."), _msg("[Imagen]\nNuestra carta", direction="out")]
     assert format_history(rows) == [
         {"role": "user", "content": "(imagen: Menú con hamburguesa a $25.000.)"},
-        {"role": "assistant", "content": "[Imagen]\nNuestra carta"},
+        {"role": "assistant", "content": "(enviaste una imagen): Nuestra carta"},
     ]
 
 

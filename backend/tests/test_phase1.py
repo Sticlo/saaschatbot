@@ -26,13 +26,19 @@ def test_list_public_plans(client: TestClient):
     response = client.get("/api/v1/plans")
     assert response.status_code == 200
     plans = response.json()
-    assert [p["slug"] for p in plans] == ["pro"]
-    [plan] = plans
-    assert plan["price_cop"] == 200_000
-    assert plan["trial_bait_limit"] == 10
-    assert plan["daily_bait_limit"] == 100
-    assert plan["max_team_members"] == 5
-    assert plan["features"]["ai_daily_replies"] == 0
+    assert [p["slug"] for p in plans] == ["pro", "pro-unrestricted", "blindado"]
+    assert [p["name"] for p in plans] == ["Normal", "Pro sin restricciones", "Blindado"]
+    assert [p["price_cop"] for p in plans] == [200_000, 800_000, 2_600_000]
+    assert plans[0]["features"]["setup_fee_cop"] == 0
+    assert plans[1]["features"]["setup_fee_cop"] == 400_000
+    assert plans[1]["features"]["setup_fee_optional"] is True
+    assert plans[1]["features"]["uncensored_ai"] is True
+    assert plans[2]["features"]["official_whatsapp_api"] is True
+    assert plans[2]["features"]["message_costs_above_daily_chats"] == 1000
+    assert plans[0]["trial_bait_limit"] == 10
+    assert plans[0]["daily_bait_limit"] == 100
+    assert plans[0]["max_team_members"] == 5
+    assert plans[0]["features"]["ai_daily_replies"] == 0
 
 
 def test_register_login_and_subscription(client: TestClient):

@@ -7,6 +7,8 @@ _ANSWER_LABELS: tuple[tuple[str, str], ...] = (
     ("price_range", "Precios de referencia"),
     ("location_hours", "Ubicación y horario"),
     ("delivery_info", "Envíos y entregas"),
+    ("payment_methods", "Cómo le pagan"),
+    ("promotions", "Promociones"),
     ("tone", "Tono de comunicación"),
     ("restrictions", "No debe decir ni prometer"),
 )
@@ -23,8 +25,8 @@ def build_ai_system_prompt_from_answers(*, business_name: str, answers: dict) ->
         f"Responde en español colombiano, cercano y profesional {treatment}.",
         "Mensajes cortos (1-3 párrafos breves), sin listas largas.",
         "Objetivo: que el cliente compre, reserve o agende: resuelve sus dudas, recomiéndale lo que le sirve y llévalo al siguiente paso.",
-        "No inventes precios, plazos ni promesas que no estén en el contexto del negocio.",
-        "Si no sabes algo, dilo con honestidad y ofrece que alguien del equipo confirme.",
+        "No inventes precios, plazos, números de pago ni promesas que no estén en el contexto del negocio.",
+        "Si te falta un dato concreto, no inventes y no digas que lo confirmas con el equipo, con un grupo ni con un sistema: cierra con el siguiente paso de venta («se la apartamos», «le pasamos cómo pagar»).",
     ]
     context: list[str] = []
     for key, label in _ANSWER_LABELS:

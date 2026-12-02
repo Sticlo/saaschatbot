@@ -675,6 +675,12 @@ def _import_messages(
             continue
         seen_evolution_ids.add(msg_id)
         imported += 1
+        if parsed["from_me"]:
+            from app.application.ai.ai_service import pause_ai_on_phone_outbound
+
+            pause_ai_on_phone_outbound(
+                db, tenant=tenant, conversation=conversation, body=parsed["body"] or ""
+            )
         push_name = str(parsed.get("contact_name") or "").strip()
         if (
             push_name

@@ -15,6 +15,9 @@ from app.presentation.schemas.whatsapp import (
     WhatsAppChatsDebugResponse,
     WhatsAppConnectRequest,
     WhatsAppConnectResponse,
+    WhatsAppEmbeddedSignupCompleteRequest,
+    WhatsAppEmbeddedSignupConfigResponse,
+    WhatsAppMetaConnectRequest,
     WhatsAppStatusResponse,
     WhatsAppSyncDebugResponse,
     WhatsAppSyncResponse,
@@ -85,13 +88,22 @@ def _session_link_error(session: WhatsAppSession) -> Optional[str]:
     return link_error_for(session.tenant_id)
 
 
-def _session_response(session: WhatsAppSession) -> WhatsAppStatusResponse:
+def _session_phone_lock(session: WhatsAppSession) -> Optional[str]:
+    tenant = getattr(session, "tenant", None)
+    if tenant is not None:
+        return getattr(tenant, "whatsapp_phone_lock", None)
+    return None
+
+
+def _session_response(session: WhatsAppSession, *, phone_lock: Optional[str] = None) -> WhatsAppStatusResponse:
     from app.application.chatwoot.chatwoot_service import chatwoot_panel_url
 
     return WhatsAppStatusResponse(
         instance_name=session.instance_name,
         status=session.status,
+        provider=getattr(session, "provider", None) or "evolution",
         phone_number=session.phone_number,
+        phone_lock=phone_lock if phone_lock is not None else _session_phone_lock(session),
         qr_base64=session.qr_base64,
         qr_updated_at=session.qr_updated_at,
         pairing_code=_session_pairing_code(session),
@@ -99,6 +111,7 @@ def _session_response(session: WhatsAppSession) -> WhatsAppStatusResponse:
         last_connected_at=session.last_connected_at,
         last_disconnected_at=session.last_disconnected_at,
         chatwoot_inbox_url=chatwoot_panel_url(session),
+        meta_phone_number_id=getattr(session, "meta_phone_number_id", None),
     )
 
 
@@ -106,10 +119,12 @@ def _connect_response(session: WhatsAppSession) -> WhatsAppConnectResponse:
     return WhatsAppConnectResponse(
         instance_name=session.instance_name,
         status=session.status,
+        provider=getattr(session, "provider", None) or "evolution",
         qr_base64=session.qr_base64,
         qr_updated_at=session.qr_updated_at,
         phone_number=session.phone_number,
         pairing_code=_session_pairing_code(session),
+        meta_phone_number_id=getattr(session, "meta_phone_number_id", None),
     )
 
 
@@ -137,10 +152,11 @@ def _result_of_concurrent_connect(db: Session, tenant_id: uuid.UUID) -> WhatsApp
 @router.post("/connect", response_model=WhatsAppConnectResponse)
 def connect_whatsapp(
     request: Request,
-    current: RequireViewer,
+    current: RequireOwner,
     db: Session = Depends(get_db),
     body: Optional[WhatsAppConnectRequest] = None,
 ):
+    """Solo el dueño vincula WhatsApp. Un asesor con su celular personal no debe poder escanear el QR."""
     pairing_phone = _pairing_phone(body)
     with whatsapp_connect_lock(current.tenant_id) as owns_connect:
         if not owns_connect:
@@ -189,14 +205,147 @@ def _connect_whatsapp(
     return _connect_response(session)
 
 
+@router.get("/meta/embedded/config", response_model=WhatsAppEmbeddedSignupConfigResponse)
+def meta_embedded_signup_config(current: RequireOwner):
+    """Config pública para arrancar Embedded Signup en el panel. Oculto si no hay config_id."""
+    from app.config import settings
+
+    config_id = (settings.meta_embedded_signup_config_id or "").strip()
+    app_id = (settings.meta_app_id or "").strip()
+    enabled = bool(config_id and app_id)
+    return WhatsAppEmbeddedSignupConfigResponse(
+        enabled=enabled,
+        app_id=app_id if enabled else None,
+        config_id=config_id if enabled else None,
+        graph_api_version=(settings.meta_graph_api_version or "v21.0").strip(),
+        feature_type=(settings.meta_embedded_signup_feature_type or None) if enabled else None,
+    )
+
+
+@router.post("/meta/embedded/complete", response_model=WhatsAppConnectResponse)
+def complete_meta_embedded_signup(
+    request: Request,
+    body: WhatsAppEmbeddedSignupCompleteRequest,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    """Cierra Embedded Signup: canjea el code, vincula el número y suscribe el WABA al webhook."""
+    from app.application.whatsapp.meta_cloud_service import connect_meta_cloud
+    from app.config import settings
+    from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
+
+    if not (settings.meta_embedded_signup_config_id or "").strip():
+        raise HTTPException(status_code=404, detail="Embedded Signup no está configurado")
+
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant no encontrado")
+    _require_active_trial_or_plan(db, tenant)
+    if not _tenant_allows_meta_cloud(db, tenant):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="WhatsApp oficial (Meta) está en el plan Blindado. Pide a soporte activarlo o usa META_PILOT_BYPASS_PLAN en piloto.",
+        )
+
+    try:
+        access_token = meta_cloud_client.exchange_embedded_signup_code(code=body.code)
+        session = connect_meta_cloud(
+            db,
+            tenant,
+            phone_number_id=body.phone_number_id,
+            access_token=access_token,
+            waba_id=body.waba_id,
+        )
+        meta_cloud_client.subscribe_waba_to_app(waba_id=body.waba_id, access_token=access_token)
+        log_audit(
+            db,
+            tenant_id=tenant.id,
+            user_id=current.id,
+            action="whatsapp.meta_embedded_signup",
+            ip_address=request.client.host if request.client else None,
+        )
+        db.commit()
+        db.refresh(session)
+    except MetaCloudAPIError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    return _connect_response(session)
+
+
+def _tenant_allows_meta_cloud(db: Session, tenant: Tenant) -> bool:
+    from app.config import settings
+    from app.application.billing.subscription_service import (
+        get_tenant_subscription,
+        plan_features_apply,
+    )
+
+    if settings.meta_pilot_bypass_plan:
+        return True
+    sub = get_tenant_subscription(db, tenant.id)
+    if sub is None or sub.plan is None or not plan_features_apply(sub):
+        return False
+    features = sub.plan.features if isinstance(sub.plan.features, dict) else {}
+    return bool(features.get("official_whatsapp_api"))
+
+
+@router.post("/meta/connect", response_model=WhatsAppConnectResponse)
+def connect_whatsapp_meta(
+    request: Request,
+    body: WhatsAppMetaConnectRequest,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    """Vincula WhatsApp oficial (Cloud API). Sin QR: phone_number_id + token permanente."""
+    from app.application.whatsapp.meta_cloud_service import connect_meta_cloud
+    from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError
+
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant no encontrado")
+    _require_active_trial_or_plan(db, tenant)
+    if not _tenant_allows_meta_cloud(db, tenant):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="WhatsApp oficial (Meta) está en el plan Blindado. Pide a soporte activarlo o usa META_PILOT_BYPASS_PLAN en piloto.",
+        )
+
+    try:
+        session = connect_meta_cloud(
+            db,
+            tenant,
+            phone_number_id=body.phone_number_id,
+            access_token=body.access_token,
+            waba_id=body.waba_id or "",
+            display_phone=body.display_phone or "",
+        )
+        log_audit(
+            db,
+            tenant_id=tenant.id,
+            user_id=current.id,
+            action="whatsapp.meta_connect",
+            ip_address=request.client.host if request.client else None,
+        )
+        db.commit()
+        db.refresh(session)
+    except MetaCloudAPIError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return _connect_response(session)
+
+
 @router.post("/reconnect", response_model=WhatsAppConnectResponse)
 def reconnect_whatsapp(
     request: Request,
-    current: RequireViewer,
+    current: RequireOwner,
     db: Session = Depends(get_db),
     body: Optional[WhatsAppConnectRequest] = None,
 ):
-    """Regenera QR cuando la sesión cayó (desconectado, restringido o baneado)."""
+    """Regenera QR cuando la sesión cayó. Solo el dueño (nunca un asesor con otro celular)."""
     pairing_phone = _pairing_phone(body)
     with whatsapp_connect_lock(current.tenant_id) as owns_connect:
         if not owns_connect:
@@ -291,7 +440,7 @@ def whatsapp_status(current: RequireViewer, db: Session = Depends(get_db)):
         ):
             ensure_whatsapp_sync_after_connect(tenant.id, force=True)
 
-    response = _session_response(session)
+    response = _session_response(session, phone_lock=getattr(tenant, "whatsapp_phone_lock", None))
     if tenant.whatsapp_status == WhatsAppStatus.CONNECTED.value:
         from app.application.whatsapp.whatsapp_service import ensure_evolution_webhook
 

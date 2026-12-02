@@ -113,6 +113,18 @@ def _detect_media_type_from_body(body: str) -> Optional[str]:
     return None
 
 
+def is_media_placeholder_text(body: str) -> bool:
+    """True si el texto es solo un placeholder interno ([audio], [image], …) sin nada útil que enviar."""
+    text = (body or "").strip()
+    if not text:
+        return False
+    media_type = _detect_media_type_from_body(text)
+    if not media_type:
+        return False
+    # "[audio]" o "[image]" solos; si hay caption real después del salto, no es placeholder vacío.
+    return not media_caption(text)
+
+
 def media_caption(body: str) -> str:
     """Texto que acompaña un media: "[image]\\n¿tienen esta?" → "¿tienen esta?"."""
     if not _detect_media_type_from_body(body):
@@ -128,6 +140,7 @@ def text_for_ai(message) -> str:
         return body
     transcript = (message.transcript or "").strip()
     if media_type in ("audio", "ptt"):
+        # Sin transcripción se deja el placeholder para que is_respondable_text lo ignore.
         return transcript or body
     described = f"(imagen: {transcript})" if transcript else ""
     return " ".join(p for p in (described, media_caption(body)) if p) or body
@@ -689,7 +702,8 @@ def save_inbound_message(
 
     from app.application.ai.ai_auto_enable_service import maybe_auto_enable_ai_for_inbound
 
-    if (publish if live is None else live) and maybe_auto_enable_ai_for_inbound(
+    is_live = publish if live is None else live
+    if is_live and maybe_auto_enable_ai_for_inbound(
         tenant=tenant,
         conversation=conversation,
         body=body,
@@ -699,6 +713,24 @@ def save_inbound_message(
             from app.application.realtime.realtime_service import publish_conversation_updated
 
             publish_conversation_updated(tenant.id, conversation)
+
+    if is_live and message is not None:
+        try:
+            from app.application.whatsapp.viral_pace_service import note_customer_inbound
+
+            note_customer_inbound(tenant.id)
+        except Exception:
+            log.debug("Ritmo viral no registrado tenant=%s", tenant.id, exc_info=True)
+        try:
+            from app.application.conversations.reservation_notify_service import (
+                maybe_notify_reservation_data,
+            )
+
+            maybe_notify_reservation_data(
+                db, tenant=tenant, conversation=conversation, message=message
+            )
+        except Exception:
+            log.exception("Aviso de datos de reserva falló conv=%s", conversation.id)
 
     from app.application.conversations.contact_resolver_service import repair_duplicates_for_contact
     from app.application.chatwoot.chatwoot_service import chatwoot_sync_mode
@@ -907,6 +939,11 @@ def save_outbound_from_phone(
         quoted_id=quoted_id,
         quoted_body=quoted_body,
     )
+
+    # Celular ya no fuerza manual; solo la app. Se deja el hook por compatibilidad.
+    from app.application.ai.ai_service import pause_ai_on_phone_outbound
+
+    pause_ai_on_phone_outbound(db, tenant=tenant, conversation=conversation, body=body)
 
     if publish:
         db.refresh(message)
@@ -1240,6 +1277,29 @@ def handle_connection_update(
         db.flush()
         return
 
+    from app.application.whatsapp.whatsapp_service import (
+        LINK_REJECTED,
+        enforce_whatsapp_phone_lock,
+        is_rejected_link,
+        record_link_rejection,
+        set_link_error,
+        store_pairing_code,
+    )
+
+    # Crítico: otro celular distinto al fijo → rechazo antes de borrar chats.
+    if (
+        enforce_whatsapp_phone_lock(
+            db,
+            tenant=tenant,
+            session=session,
+            mapped_status=mapped,
+            owner_jid=str(owner) if owner else None,
+        )
+        is not None
+    ):
+        db.flush()
+        return
+
     if needs_new_whatsapp_binding(
         session,
         mapped_status=mapped,
@@ -1261,14 +1321,6 @@ def handle_connection_update(
             session=session,
             owner_jid=str(owner) if owner else None,
         )
-
-    from app.application.whatsapp.whatsapp_service import (
-        LINK_REJECTED,
-        is_rejected_link,
-        record_link_rejection,
-        set_link_error,
-        store_pairing_code,
-    )
 
     link_error = None
     disconnect_code = classify_disconnect(data)[1]
@@ -1386,16 +1438,22 @@ _STATUS_MAP = {
 
 
 def extract_whatsapp_message_id(payload: object) -> Optional[str]:
-    """Saca el id de WhatsApp de una respuesta de envío o de un acuse."""
+    """Saca el id de WhatsApp de una respuesta de envío o de un acuse (Evolution o Cloud API)."""
     if not isinstance(payload, dict):
         return None
     candidates = [payload]
     nested = payload.get("data")
     if isinstance(nested, dict):
         candidates.append(nested)
+    # Cloud API: {"messages":[{"id":"wamid...."}]}
+    messages = payload.get("messages")
+    if isinstance(messages, list) and messages:
+        first = messages[0] if isinstance(messages[0], dict) else {}
+        if first.get("id"):
+            return str(first["id"])
     for item in candidates:
         key = item.get("key") if isinstance(item.get("key"), dict) else {}
-        for raw in (key.get("id"), item.get("keyId"), item.get("messageId")):
+        for raw in (key.get("id"), item.get("keyId"), item.get("messageId"), item.get("id")):
             if raw:
                 return str(raw)
     return None

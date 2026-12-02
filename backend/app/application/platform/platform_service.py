@@ -777,6 +777,9 @@ def update_tenant(
         before = tenant_overrides(tenant)
         if "content_reviewed" in before:
             clean["content_reviewed"] = before["content_reviewed"]
+        # La consola aún no edita settings (ej. correo de datos de reserva): no los borres.
+        if isinstance(before.get("settings"), dict) and "settings" not in clean:
+            clean["settings"] = before["settings"]
         if clean != before:
             tenant.platform_overrides = clean or None
             changes.append(

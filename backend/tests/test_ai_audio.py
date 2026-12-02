@@ -76,7 +76,7 @@ def test_transcribe_requires_key(monkeypatch):
 
 def test_history_and_ai_text_use_transcript():
     from app.application.ai.ai_conversation_service import format_history
-    from app.application.messaging.message_service import text_for_ai
+    from app.application.messaging.message_service import is_media_placeholder_text, text_for_ai
 
     voice = SimpleNamespace(direction="in", body="[audio]", transcript="Quiero reservar para el sábado")
     plain = SimpleNamespace(direction="out", body="¡Hola!", transcript=None)
@@ -85,6 +85,17 @@ def test_history_and_ai_text_use_transcript():
     assert format_history([plain, voice]) == [
         {"role": "assistant", "content": "¡Hola!"},
         {"role": "user", "content": "(nota de voz) Quiero reservar para el sábado"},
+    ]
+
+    # Outbound voice without transcript must not stay as "[audio]" in history (IA lo copiaba al WA).
+    agent_voice = SimpleNamespace(direction="out", body="[audio]", transcript=None)
+    inbound_bare = SimpleNamespace(direction="in", body="[audio]", transcript=None)
+    assert text_for_ai(agent_voice) == "[audio]"
+    assert is_media_placeholder_text("[audio]") is True
+    assert is_media_placeholder_text("[image]\nmira esto") is False
+    assert format_history([agent_voice, inbound_bare]) == [
+        {"role": "assistant", "content": "(enviaste un audio)"},
+        {"role": "user", "content": "(envió un audio sin texto)"},
     ]
 
 

@@ -68,6 +68,8 @@ EvolutionAPIError = WhatsAppGatewayError
 
 CONNECT_LOCK_TTL_SECONDS = 120
 CONNECT_LOCK_WAIT_SECONDS = 60
+# Regenerar QR / recrear instancia en ráfaga (device_removed + reescan) dispara bans.
+QR_REGEN_COOLDOWN_SECONDS = 15 * 60
 
 
 @contextmanager
@@ -182,9 +184,147 @@ def pairing_code_for(tenant_id) -> Optional[str]:
 
 
 LINK_REJECTED = "rejected"
+LINK_WRONG_NUMBER = "wrong_number"
 LINK_ERROR_TTL_SECONDS = 30 * 60
 # Un 401 tan cerca del QR/código es WhatsApp negando el enlace, no el dueño desvinculando.
 LINK_ATTEMPT_WINDOW_SECONDS = 10 * 60
+
+
+def phones_match(left: Optional[str], right: Optional[str]) -> bool:
+    a = phone_to_evolution_number(normalize_phone(left or ""))
+    b = phone_to_evolution_number(normalize_phone(right or ""))
+    return bool(a and b and a == b)
+
+
+def locked_whatsapp_phone(tenant: Tenant) -> Optional[str]:
+    raw = (getattr(tenant, "whatsapp_phone_lock", None) or "").strip()
+    if not raw:
+        return None
+    phone = normalize_phone(raw)
+    return phone if is_valid_whatsapp_phone(phone) else None
+
+
+def lock_whatsapp_phone(tenant: Tenant, phone: str) -> None:
+    """Fija el único celular permitido (primera conexión o ops)."""
+    normalized = normalize_phone(phone)
+    if is_valid_whatsapp_phone(normalized):
+        tenant.whatsapp_phone_lock = normalized
+
+
+def assert_pairing_matches_lock(tenant: Tenant, pairing_phone: Optional[str]) -> None:
+    """Si el negocio ya tiene número fijo, el código de vinculación debe ser de ese mismo."""
+    lock = locked_whatsapp_phone(tenant)
+    if not lock or not pairing_phone:
+        return
+    if not phones_match(lock, pairing_phone):
+        raise WhatsAppGatewayError(
+            f"Este negocio solo puede vincular el WhatsApp {lock}. "
+            "No uses el celular personal de un asesor."
+        )
+
+
+def reject_wrong_whatsapp_number(
+    db: Session,
+    *,
+    tenant: Tenant,
+    session: WhatsAppSession,
+    attempted_phone: str,
+) -> SessionRefreshResult:
+    """Celular distinto al bloqueado: cortar Evolution ya, sin aceptar el vínculo ni borrar chats."""
+    from app.shared.core.phone import jid_to_phone
+
+    lock = locked_whatsapp_phone(tenant) or ""
+    log.error(
+        "WhatsApp número incorrecto rechazado tenant=%s lock=%s attempted=%s",
+        tenant.id,
+        lock,
+        attempted_phone,
+    )
+    keep_conn = session.active_connection_id
+    set_link_error(tenant.id, LINK_WRONG_NUMBER)
+    store_pairing_code(tenant.id, None)
+    mark_own_logout(tenant.id)
+    release_whatsapp_link(tenant, session)
+    db.flush()
+    try:
+        _teardown_gateway_instance(session)
+    except Exception:
+        log.exception("No se pudo tumbar Evolution tras número incorrecto tenant=%s", tenant.id)
+
+    session.active_connection_id = keep_conn
+    if lock:
+        digits = phone_to_evolution_number(lock)
+        session.bound_owner_jid = f"{digits}@s.whatsapp.net" if digits else None
+    session.phone_number = None
+    session.qr_base64 = None
+    session.status = WhatsAppStatus.DISCONNECTED.value
+    tenant.whatsapp_status = WhatsAppStatus.DISCONNECTED.value
+    # No dejar la IA contestando si alguien metió otro celular.
+    tenant.ai_global_enabled = False
+    db.flush()
+
+    try:
+        from app.application.platform.incidents import record_incident
+
+        record_incident(
+            tenant.id,
+            "whatsapp.wrong_number_rejected",
+            (
+                f"Se intentó vincular {attempted_phone} pero este negocio solo admite {lock or 'su número fijo'}. "
+                "Vínculo rechazado; IA apagada."
+            ),
+            details={"attempted": attempted_phone, "lock": lock},
+            throttle_scope=f"wa-wrong:{attempted_phone}",
+        )
+    except Exception:
+        log.exception("No se pudo registrar incidente de número incorrecto tenant=%s", tenant.id)
+
+    try:
+        from app.application.realtime.realtime_service import publish_whatsapp_status
+
+        publish_whatsapp_status(
+            tenant.id,
+            status=WhatsAppStatus.DISCONNECTED.value,
+            qr_base64=None,
+            phone_number=None,
+            link_error=LINK_WRONG_NUMBER,
+        )
+    except Exception:
+        pass
+
+    return SessionRefreshResult(
+        session=session,
+        status_changed=True,
+        phone_changed=True,
+        binding_reset=False,
+    )
+
+
+def enforce_whatsapp_phone_lock(
+    db: Session,
+    *,
+    tenant: Tenant,
+    session: WhatsAppSession,
+    mapped_status: str,
+    owner_jid: Optional[str],
+) -> Optional[SessionRefreshResult]:
+    """Antes de aceptar CONNECTED: rechaza otro número; si no hay lock, lo fija al primero que conecte."""
+    from app.shared.core.phone import jid_to_phone
+
+    if mapped_status != WhatsAppStatus.CONNECTED.value or not owner_jid:
+        return None
+    incoming = jid_to_phone(str(owner_jid))
+    if not incoming or not is_valid_whatsapp_phone(incoming):
+        return None
+    lock = locked_whatsapp_phone(tenant)
+    if lock and not phones_match(lock, incoming):
+        return reject_wrong_whatsapp_number(
+            db, tenant=tenant, session=session, attempted_phone=incoming
+        )
+    if not lock:
+        lock_whatsapp_phone(tenant, incoming)
+        log.info("WhatsApp phone lock fijado tenant=%s phone=%s", tenant.id, tenant.whatsapp_phone_lock)
+    return None
 
 
 def _link_error_key(tenant_id) -> str:
@@ -440,8 +580,10 @@ def ensure_evolution_webhook(
     *,
     force: bool = False,
 ) -> None:
-    """Re-registra webhook con URL alcanzable desde Evolution (omitido con WAHA)."""
-    if uses_waha():
+    """Re-registra webhook con URL alcanzable desde Evolution (omitido con WAHA/Meta)."""
+    from app.application.whatsapp.meta_cloud_service import is_meta_session
+
+    if uses_waha() or is_meta_session(session):
         return
     from app.infrastructure.cache.redis_client import get_redis
 
@@ -632,6 +774,24 @@ def _prepare_instance_for_new_qr(
     session.qr_base64 = None
 
 
+def _qr_regen_key(tenant_id) -> str:
+    return f"wa:qr_regen:{tenant_id}"
+
+
+def mark_qr_regen(tenant_id) -> None:
+    try:
+        get_redis().set(_qr_regen_key(tenant_id), "1", ex=QR_REGEN_COOLDOWN_SECONDS)
+    except Exception:
+        log.debug("No se pudo marcar cooldown de QR tenant=%s", tenant_id, exc_info=True)
+
+
+def qr_regen_on_cooldown(tenant_id) -> bool:
+    try:
+        return bool(get_redis().exists(_qr_regen_key(tenant_id)))
+    except Exception:
+        return False
+
+
 def reconnect_session(db: Session, tenant: Tenant, *, pairing_phone: Optional[str] = None) -> WhatsAppSession:
     """Reconexión: regenera QR si Evolution no está vinculado."""
     session = get_or_create_session(db, tenant)
@@ -640,6 +800,14 @@ def reconnect_session(db: Session, tenant: Tenant, *, pairing_phone: Optional[st
     except EvolutionAPIError:
         pass
     if tenant.whatsapp_status == WhatsAppStatus.CONNECTED.value:
+        return session
+    # Si acaban de pedir QR, reusa el vigente: recrear instancia otra vez parece thrash a Meta.
+    if qr_regen_on_cooldown(tenant.id) and session.qr_base64:
+        log.info(
+            "QR en cooldown tenant=%s — se reusa el QR vigente (espere %ss)",
+            tenant.id,
+            QR_REGEN_COOLDOWN_SECONDS,
+        )
         return session
     return start_connection(db, tenant, pairing_phone=pairing_phone)
 
@@ -657,6 +825,14 @@ def _wait_for_pairing_code(instance_name: str, number: str, connect_data: Any) -
 def start_connection(db: Session, tenant: Tenant, *, pairing_phone: Optional[str] = None) -> WhatsAppSession:
     """`pairing_phone`: vincular con código de 8 letras en vez de QR (el dueño solo tiene el celular)."""
     session = get_or_create_session(db, tenant)
+    from app.application.whatsapp.meta_cloud_service import is_meta_session
+
+    if is_meta_session(session):
+        raise WhatsAppGatewayError(
+            "Este negocio usa WhatsApp oficial (Meta Cloud API). "
+            "Vincula con POST /whatsapp/meta/connect, no con QR."
+        )
+    assert_pairing_matches_lock(tenant, pairing_phone)
     number = pairing_number(pairing_phone) if pairing_phone else None
     if pairing_phone and number is None:
         raise WhatsAppGatewayError("Ese número no parece de WhatsApp. Escríbelo con indicativo, ej. +57 300 123 4567")
@@ -753,6 +929,8 @@ def start_connection(db: Session, tenant: Tenant, *, pairing_phone: Optional[str
     session.qr_updated_at = datetime.now(timezone.utc) if qr else None
     tenant.whatsapp_status = WhatsAppStatus.CONNECTING.value
     db.flush()
+    if qr or pairing_code:
+        mark_qr_regen(tenant.id)
     store_pairing_code(tenant.id, pairing_code, number)
     from app.application.realtime.realtime_service import publish_whatsapp_status
 
@@ -866,6 +1044,17 @@ def refresh_session_status(
             status_changed=previous_status != WhatsAppStatus.DISCONNECTED.value,
         )
 
+    # Crítico: rechazar otro celular ANTES de borrar chats o marcar connected.
+    locked_out = enforce_whatsapp_phone_lock(
+        db,
+        tenant=tenant,
+        session=session,
+        mapped_status=mapped,
+        owner_jid=str(owner) if owner else None,
+    )
+    if locked_out is not None:
+        return locked_out
+
     if needs_new_whatsapp_binding(
         session,
         mapped_status=mapped,
@@ -919,18 +1108,24 @@ def refresh_session_status(
 
 
 def release_whatsapp_link(tenant: Tenant, session: WhatsAppSession) -> None:
-    """Corta la vinculación en Omitel ya: el sondeo de estado no debe reconectar mientras Evolution cierra."""
-    session.active_connection_id = None
-    session.connection_started_at = None
-    session.bound_owner_jid = None
-    session.phone_number = None
+    """Corta el transporte sin borrar la identidad lógica, chats ni asignaciones del panel."""
+    from app.application.whatsapp.meta_cloud_service import is_meta_session
+
     session.qr_base64 = None
     session.status = WhatsAppStatus.DISCONNECTED.value
     session.last_disconnected_at = datetime.now(timezone.utc)
     tenant.whatsapp_status = WhatsAppStatus.DISCONNECTED.value
+    if is_meta_session(session):
+        session.meta_access_token = None
 
 
 def _teardown_gateway_instance(session: WhatsAppSession) -> None:
+    from app.application.whatsapp.meta_cloud_service import is_meta_session
+
+    if is_meta_session(session):
+        # Cloud API: no hay instancia Baileys que borrar; el número sigue en el WABA.
+        return
+
     mark_own_logout(session.tenant_id)
     try:
         gateway_logout_instance(session.instance_name)
@@ -958,13 +1153,9 @@ def release_whatsapp_for_lapsed_trial(db: Session, tenant: Tenant) -> bool:
 
 
 def disconnect_session(db: Session, tenant: Tenant, session: WhatsAppSession) -> None:
-    from app.application.conversations.whatsapp_conversation_service import (
-        purge_ephemeral_whatsapp_data,
-    )
-
     release_whatsapp_link(tenant, session)
     db.flush()
-    purge_ephemeral_whatsapp_data(db, tenant=tenant, session=session, notify=True)
+    # El QR es transporte, no propiedad de los chats. Conservar historial, notas y assigned_user_id.
     _teardown_gateway_instance(session)
     db.flush()
 
@@ -976,6 +1167,20 @@ def typing_delay_ms(text: str) -> int:
         return 0
     # Una pausa siempre exacta para el mismo largo también delata al bot.
     return min(cap, int((1200 + 25 * len(text.strip())) * random.uniform(0.85, 1.2)))
+
+
+def media_gap_seconds() -> float:
+    """Hueco entre fotos/PDF del bot: una ráfaga de imágenes es de las señales que más castiga Meta."""
+    gap_ms = int(getattr(settings, "ai_media_gap_ms", 0) or 0)
+    if gap_ms <= 0:
+        return 0.0
+    return (gap_ms / 1000.0) * random.uniform(0.85, 1.25)
+
+
+def wait_bot_media_gap(*, sleep=time.sleep) -> None:
+    wait = media_gap_seconds()
+    if wait > 0:
+        sleep(wait)
 
 
 _SPLIT_LEVELS = (r"\n", r"(?<=[.!?…])\s+", r"\s+")
@@ -1029,9 +1234,16 @@ def _bot_sends_key(instance_name: str) -> str:
     return f"wa:bot_sends:{instance_name}"
 
 
-def wait_for_bot_send_slot(instance_name: str, *, sleep=time.sleep) -> None:
+def wait_for_bot_send_slot(
+    instance_name: str,
+    *,
+    tenant=None,
+    sleep=time.sleep,
+) -> None:
     """Ráfagas de envío marcan el número: pasado el tope por minuto, la IA espera turno."""
-    cap = settings.ai_max_sends_per_minute
+    from app.application.whatsapp.viral_pace_service import bot_send_cap
+
+    cap = bot_send_cap(tenant=tenant)
     if cap <= 0:
         return
     key = _bot_sends_key(instance_name)
@@ -1065,7 +1277,11 @@ _typing_since: dict[uuid.UUID, float] = {}
 def start_typing(db: Session, *, session: WhatsAppSession, conversation: Conversation) -> None:
     """Leído y «escribiendo…» mientras la IA piensa: un silencio de varios segundos se siente a bot."""
     budget = settings.ai_thinking_typing_ms
-    if budget <= 0 or uses_waha():
+    from app.application.whatsapp.meta_cloud_service import is_meta_session
+
+    if budget <= 0 or uses_waha() or is_meta_session(session):
+        if budget > 0 and is_meta_session(session):
+            mark_customer_messages_read(db, session=session, conversation=conversation)
         return
     mark_customer_messages_read(db, session=session, conversation=conversation)
     _typing_since[conversation.id] = time.monotonic()
@@ -1073,7 +1289,7 @@ def start_typing(db: Session, *, session: WhatsAppSession, conversation: Convers
 
     def show() -> None:
         try:
-            gateway_send_typing(instance, jid, delay_ms=budget)
+            gateway_send_typing(instance, jid, delay_ms=budget, session=session)
         except Exception:
             log.debug("No se pudo mostrar escribiendo… instance=%s", instance, exc_info=True)
 
@@ -1114,7 +1330,9 @@ def mark_customer_messages_read(
     if not ids:
         return
     try:
-        gateway_mark_read(session.instance_name, _contact_jid(conversation), ids)
+        gateway_mark_read(
+            session.instance_name, _contact_jid(conversation), ids, session=session
+        )
     except Exception:
         log.debug("No se pudo marcar leído conv=%s", conversation.id, exc_info=True)
 
@@ -1173,7 +1391,7 @@ def send_text_message(
         first = index == 0
         typing_ms = 0
         if is_bot:
-            wait_for_bot_send_slot(session.instance_name)
+            wait_for_bot_send_slot(session.instance_name, tenant=tenant)
             typing_ms = typing_delay_ms(part)
             if first:
                 typing_ms = remaining_typing_ms(conversation.id, typing_ms)
@@ -1183,6 +1401,7 @@ def send_text_message(
             part,
             typing_ms=typing_ms,
             quoted=quoted if first else None,
+            session=session,
         )
         evolution_id = extract_whatsapp_message_id(result)
         message = Message(
@@ -1276,7 +1495,8 @@ def send_image_data_message(
         db, tenant=tenant, session=session, conversation=conversation
     )
     if source == MessageSource.BOT.value:
-        wait_for_bot_send_slot(session.instance_name)
+        wait_for_bot_send_slot(session.instance_name, tenant=tenant)
+        wait_bot_media_gap()
     result = gateway_send_image(
         session.instance_name,
         recipient,
@@ -1284,6 +1504,7 @@ def send_image_data_message(
         mimetype=mimetype,
         filename=filename,
         caption=caption[:1024],
+        session=session,
     )
     evolution_id = _extract_evolution_id(result)
     display_body = f"[Imagen]\n{caption}".strip() if caption else "[Imagen]"
@@ -1316,7 +1537,13 @@ def send_voice_data_message(
     conversation, recipient = _prepare_outbound_recipient(
         db, tenant=tenant, session=session, conversation=conversation
     )
-    result = gateway_send_voice(session.instance_name, recipient, data_b64=data_b64, mimetype=mimetype)
+    result = gateway_send_voice(
+        session.instance_name,
+        recipient,
+        data_b64=data_b64,
+        mimetype=mimetype,
+        session=session,
+    )
     evolution_id = _extract_evolution_id(result)
     if evolution_id:
         from app.application.messaging.media_cache import save_media_from_webhook
@@ -1360,6 +1587,7 @@ def send_document_data_message(
         mimetype=mimetype,
         filename=file_name,
         caption=caption[:1024],
+        session=session,
     )
     evolution_id = _extract_evolution_id(result)
     if evolution_id:
@@ -1400,7 +1628,8 @@ def send_document_message(
 
     b64, mime = read_asset_base64(file_path, tenant_id=tenant.id)
     if source == MessageSource.BOT.value:
-        wait_for_bot_send_slot(session.instance_name)
+        wait_for_bot_send_slot(session.instance_name, tenant=tenant)
+        wait_bot_media_gap()
     result = gateway_send_document(
         session.instance_name,
         recipient,
@@ -1408,6 +1637,7 @@ def send_document_message(
         mimetype=mime,
         filename=file_name,
         caption=caption[:1024],
+        session=session,
     )
     return _record_outbound_message(
         db,

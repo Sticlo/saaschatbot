@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.infrastructure.persistence.database import SessionLocal
 from app.domain.entities import Tenant, WhatsAppSession
@@ -28,6 +28,13 @@ from app.application.workers.queue_service import (
 log = logging.getLogger(__name__)
 
 _WEBHOOK_CHATS_BATCH = 40
+
+
+def _is_deadlock(exc: BaseException) -> bool:
+    if isinstance(exc, OperationalError) and "deadlock" in str(exc).lower():
+        return True
+    cause = getattr(exc, "orig", None) or getattr(exc, "__cause__", None)
+    return cause is not None and "deadlock" in str(cause).lower()
 
 # Solo importar chats con mensajes de los últimos N días desde chats.set
 # (evita crear cientos de conversaciones viejas que se ven como "chats fantasma")
@@ -603,67 +610,96 @@ def process_evolution_webhook(tenant_id: uuid.UUID, payload: dict) -> None:
                                 mimetype=item.get("mimetype") or "",
                             )
 
-                    try:
-                        if item.get("from_me"):
-                            msg = save_outbound_from_phone(
-                                db,
-                                tenant=tenant,
-                                evolution_message_id=item["message_id"],
-                                remote_jid=item["remote_jid"],
-                                body=item["body"],
-                                message_key=item.get("key") if isinstance(item.get("key"), dict) else None,
-                                lid_jid=item.get("lid_jid") or "",
-                                whatsapp_connection_id=connection_id,
-                                instance_name=session.instance_name,
-                                publish=False,
-                                created_at=item.get("timestamp"),
-                                quoted_id=item.get("quoted_id") or "",
-                                quoted_body=item.get("quoted_body") or "",
-                            )
-                            event_type = "message.out"
-                        else:
-                            msg = save_inbound_message(
-                                db,
-                                tenant=tenant,
-                                evolution_message_id=item["message_id"],
-                                remote_jid=item["remote_jid"],
-                                body=item["body"],
-                                push_name=item.get("push_name") or "",
-                                message_key=item.get("key") if isinstance(item.get("key"), dict) else None,
-                                lid_jid=item.get("lid_jid") or "",
-                                whatsapp_connection_id=connection_id,
-                                instance_name=session.instance_name,
-                                publish=False,
-                                live=True,
-                                created_at=item.get("timestamp"),
-                                quoted_id=item.get("quoted_id") or "",
-                                quoted_body=item.get("quoted_body") or "",
-                            )
-                            event_type = "message.in"
+                    saved = False
+                    for attempt in range(2):
+                        try:
+                            if item.get("from_me"):
+                                msg = save_outbound_from_phone(
+                                    db,
+                                    tenant=tenant,
+                                    evolution_message_id=item["message_id"],
+                                    remote_jid=item["remote_jid"],
+                                    body=item["body"],
+                                    message_key=item.get("key") if isinstance(item.get("key"), dict) else None,
+                                    lid_jid=item.get("lid_jid") or "",
+                                    whatsapp_connection_id=connection_id,
+                                    instance_name=session.instance_name,
+                                    publish=False,
+                                    created_at=item.get("timestamp"),
+                                    quoted_id=item.get("quoted_id") or "",
+                                    quoted_body=item.get("quoted_body") or "",
+                                )
+                                event_type = "message.out"
+                            else:
+                                msg = save_inbound_message(
+                                    db,
+                                    tenant=tenant,
+                                    evolution_message_id=item["message_id"],
+                                    remote_jid=item["remote_jid"],
+                                    body=item["body"],
+                                    push_name=item.get("push_name") or "",
+                                    message_key=item.get("key") if isinstance(item.get("key"), dict) else None,
+                                    lid_jid=item.get("lid_jid") or "",
+                                    whatsapp_connection_id=connection_id,
+                                    instance_name=session.instance_name,
+                                    publish=False,
+                                    live=True,
+                                    created_at=item.get("timestamp"),
+                                    quoted_id=item.get("quoted_id") or "",
+                                    quoted_body=item.get("quoted_body") or "",
+                                )
+                                event_type = "message.in"
 
-                        if msg is not None:
-                            _commit_and_publish_message(
-                                db,
-                                tenant=tenant,
-                                message=msg,
-                                event_type=event_type,
+                            if msg is not None:
+                                _commit_and_publish_message(
+                                    db,
+                                    tenant=tenant,
+                                    message=msg,
+                                    event_type=event_type,
+                                )
+                                if event_type == "message.in":
+                                    pending_ai_jobs.append((tenant.id, msg.conversation_id, msg.id))
+                            saved = True
+                            break
+                        except IntegrityError:
+                            # Eco de lo que la IA o el panel acaban de enviar: ellos ya lo guardaron.
+                            db.rollback()
+                            log.info(
+                                "Mensaje ya guardado por quien lo envió tenant=%s id=%s",
+                                tenant_id,
+                                msg_id,
                             )
-                            if event_type == "message.in":
-                                pending_ai_jobs.append((tenant.id, msg.conversation_id, msg.id))
-                    except IntegrityError:
-                        # Eco de lo que la IA o el panel acaban de enviar: ellos ya lo guardaron.
-                        db.rollback()
-                        log.info("Mensaje ya guardado por quien lo envió tenant=%s id=%s", tenant_id, msg_id)
-                    except Exception:
-                        log.exception(
-                            "Error guardando mensaje tenant=%s id=%s",
-                            tenant_id,
-                            msg_id,
-                        )
-                        db.rollback()
-                        # Marcado como visto pero no guardado: sin esto el reintento de
-                        # Evolution o el live pull lo descartarían y el mensaje se perdería.
-                        release_webhook_dedup(tenant_id, msg_dedup)
+                            saved = True
+                            break
+                        except OperationalError as exc:
+                            db.rollback()
+                            if attempt == 0 and _is_deadlock(exc):
+                                log.warning(
+                                    "deadlock guardando mensaje tenant=%s id=%s; se reintenta",
+                                    tenant_id,
+                                    msg_id,
+                                )
+                                time.sleep(0.05)
+                                continue
+                            log.exception(
+                                "Error guardando mensaje tenant=%s id=%s",
+                                tenant_id,
+                                msg_id,
+                            )
+                            release_webhook_dedup(tenant_id, msg_dedup)
+                            break
+                        except Exception:
+                            log.exception(
+                                "Error guardando mensaje tenant=%s id=%s",
+                                tenant_id,
+                                msg_id,
+                            )
+                            db.rollback()
+                            # Marcado como visto pero no guardado: sin esto el reintento de
+                            # Evolution o el live pull lo descartarían y el mensaje se perdería.
+                            release_webhook_dedup(tenant_id, msg_dedup)
+                            break
+                    del saved
             if pending_ai_jobs:
                 from app.application.ai.ai_queue_service import flush_pending_ai_replies
 

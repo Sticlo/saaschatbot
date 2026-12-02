@@ -343,6 +343,15 @@ def ensure_whatsapp_sync_after_connect(tenant_id: uuid.UUID, *, force: bool = Fa
         if tenant.whatsapp_status != WhatsAppStatus.CONNECTED.value:
             return False
 
+        from app.application.whatsapp.meta_cloud_service import is_meta_session
+
+        # Cloud API no importa historial Baileys; los chats llegan solo por webhook.
+        if is_meta_session(session):
+            if session.active_connection_id is None:
+                ensure_whatsapp_binding_ready(db, tenant=tenant, session=session)
+                db.commit()
+            return True
+
         if session.active_connection_id is None:
             ensure_whatsapp_binding_ready(
                 db,

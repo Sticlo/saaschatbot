@@ -2,10 +2,10 @@
   <section class="pricing-light-zone">
     <div class="container pricing-page">
       <div class="section-head">
-        <h1>Un solo plan, todo incluido</h1>
+        <h1>Planes Omitel</h1>
         <p class="lead">
-          Omitel responde al inicio, ordena tus chats y te avisa quién quiere comprar.
-          Tú cierras en Interesados.
+          Tres planes según tu operación. Puedes sumar Asesor de llamadas (+$500.000/mes) a cualquiera.
+          Tú cierras en Interesados; Omitel atiende el inicio.
         </p>
       </div>
 
@@ -36,9 +36,10 @@
         activamos apenas confirmemos el pago.
       </p>
 
-      <div class="plans-grid" [class.single]="plans.length === 1">
+      <div class="plans-grid" [class.single]="plans.length === 1" [class.triple]="plans.length >= 3">
         <article
-          class="plan-card featured"
+          class="plan-card"
+          [class.featured]="isFeatured(plan)"
           *ngFor="let plan of plans"
         >
           <div class="plan-ribbon" *ngIf="ribbonLabel(plan) as label">{{ label }}</div>
@@ -47,23 +48,25 @@
             <div class="plan-head">
               <div class="plan-title-row">
                 <h2>{{ plan.name }}</h2>
-                <span class="discount-pill" *ngIf="discountLabel(plan) as dto">
-                  {{ dto }}
-                </span>
               </div>
               <p class="plan-desc">{{ plan.description }}</p>
 
               <div class="price-block">
-                <div class="price-was" *ngIf="referencePrice(plan) as ref">
-                  {{ formatCop(ref) }}
-                </div>
                 <div class="price-now">
                   <span class="price">{{ formatCop(plan.price_cop) }}</span>
                   <span class="price-period">/mes</span>
                 </div>
               </div>
+              <p class="setup-fee" *ngIf="showSetupFee(plan)">
+                <span class="setup-label">Montaje</span>
+                <strong [class.setup-free]="isSetupFree(plan)">{{ setupFeeLabel(plan) }}</strong>
+              </p>
+              <p class="price-extra" *ngIf="planExtraNote(plan) as extra">{{ extra }}</p>
+              <p class="price-addon-hint">
+                Opcional · Asesor de llamadas +{{ formatCop(voiceAddonCop) }}/mes
+              </p>
               <p class="price-note">
-                Precio de lanzamiento. Se renueva solo cada 30 días; cancela cuando quieras.
+                Se renueva solo cada 30 días; cancela cuando quieras.
               </p>
 
               <button
@@ -85,7 +88,7 @@
               <h3 class="features-title">Qué incluye</h3>
               <ul class="feature-list">
                 <li
-                  *ngFor="let item of features"
+                  *ngFor="let item of featuresFor(plan)"
                   [class.highlight]="item.highlight"
                 >
                   <span class="check" aria-hidden="true"></span>
@@ -100,6 +103,24 @@
         </article>
       </div>
 
+      <article class="trial-card addon-card" id="llamadas">
+        <div class="trial-inner">
+          <div>
+            <p class="trial-eyebrow">Add-on · Cualquier plan</p>
+            <h3>Asesor de llamadas</h3>
+            <p class="trial-desc">
+              Call center por WhatsApp: la IA contesta llamadas, orienta al cliente y agenda.
+              Se suma al plan que elijas.
+            </p>
+            <p class="addon-price"><strong>+ {{ formatCop(voiceAddonCop) }}</strong> /mes</p>
+          </div>
+          <ul class="trial-list">
+            <li *ngFor="let item of voiceAddonFeatures">{{ item }}</li>
+          </ul>
+          <a class="trial-cta" [href]="voiceAddonHref" target="_blank" rel="noopener noreferrer">Quiero asesor de llamadas</a>
+        </div>
+      </article>
+
       <article class="trial-card" *ngIf="!loggedIn">
         <div class="trial-inner">
           <div>
@@ -113,23 +134,6 @@
             <li *ngFor="let item of trialFeatures">{{ item }}</li>
           </ul>
           <a routerLink="/registro" class="trial-cta">Crear cuenta de prueba</a>
-        </div>
-      </article>
-
-      <article class="trial-card enterprise-card">
-        <div class="trial-inner">
-          <div>
-            <p class="trial-eyebrow">Empresas · A medida</p>
-            <h3>Omitel con la API oficial de WhatsApp</h3>
-            <p class="trial-desc">
-              Para negocios que necesitan la conexión oficial de Meta, más seguridad para su número o envíos masivos
-              a sus clientes.
-            </p>
-          </div>
-          <ul class="trial-list">
-            <li *ngFor="let item of officialApiFeatures">{{ item }}</li>
-          </ul>
-          <a class="trial-cta" [href]="officialApiHref" target="_blank" rel="noopener noreferrer">Hablar con nosotros</a>
         </div>
       </article>
 

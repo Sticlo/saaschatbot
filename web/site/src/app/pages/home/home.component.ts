@@ -211,7 +211,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       q: '¿Qué pasa después de los 3 días gratis?',
-      a: 'La IA deja de responder hasta que actives el plan: $200.000/mes con todo incluido. Tus chats y tu configuración quedan guardados. Sin contratos — cancelas cuando quieras.',
+      a: 'La IA deja de responder hasta que actives un plan: Normal $200.000/mes, Pro sin restricciones $800.000/mes (montaje opcional) o Blindado $2.600.000/mes con API oficial. Puedes sumar Asesor de llamadas (+$500.000/mes). Tus chats quedan guardados. Sin contratos — cancelas cuando quieras.',
     },
   ];
 

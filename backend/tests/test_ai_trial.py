@@ -28,9 +28,9 @@ def test_tips_catch_what_went_wrong_at_alfa_store():
         booking=True,
         tried=False,
     )
-    assert _keys(tips) == ["alerts-own", "catalog", "booking", "try"]
-    assert "«Ropa Unisex» es una categoría" in tips[1]["hint"]
-    assert tips[2]["action"] == "booking-off"
+    assert _keys(tips) == ["catalog", "booking", "try"]
+    assert "«Ropa Unisex» es una categoría" in tips[0]["hint"]
+    assert tips[1]["action"] == "booking-off"
 
 
 def test_a_well_set_up_store_gets_no_tips():

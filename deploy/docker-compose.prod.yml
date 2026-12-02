@@ -53,6 +53,7 @@ services:
       - "443:443/udp"
     environment:
       APP_DOMAIN: ${APP_DOMAIN:-app.omitel.net}
+      STAGING_DOMAIN: ${STAGING_DOMAIN:-staging.omitel.net}
       ACME_EMAIL: ${ACME_EMAIL:?Define ACME_EMAIL en .env (avisos de Let's Encrypt)}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

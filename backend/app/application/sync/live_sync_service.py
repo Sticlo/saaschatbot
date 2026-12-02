@@ -36,29 +36,40 @@ def _finalize_inbound_ai(
     scheduled = False
     try:
         db.refresh(conversation)
-        if tenant.ai_global_enabled and not conversation.ai_active:
-            latest_in = (
-                db.query(Message)
-                .filter(
-                    Message.conversation_id == conversation.id,
-                    Message.direction == MessageDirection.IN.value,
-                )
-                .order_by(Message.created_at.desc())
-                .first()
+        latest_in = (
+            db.query(Message)
+            .filter(
+                Message.conversation_id == conversation.id,
+                Message.direction == MessageDirection.IN.value,
             )
-            if latest_in:
-                from app.application.ai.ai_auto_enable_service import (
-                    maybe_auto_enable_ai_for_inbound,
+            .order_by(Message.created_at.desc())
+            .first()
+        )
+        if latest_in is not None:
+            try:
+                from app.application.conversations.reservation_notify_service import (
+                    maybe_notify_reservation_data,
                 )
 
-                if maybe_auto_enable_ai_for_inbound(
-                    tenant=tenant,
-                    conversation=conversation,
-                    body=latest_in.body or "",
-                    db=db,
-                ):
-                    db.flush()
-                    publish_conversation_updated(tenant.id, conversation)
+                maybe_notify_reservation_data(
+                    db, tenant=tenant, conversation=conversation, message=latest_in
+                )
+            except Exception:
+                log.exception("Aviso de datos de reserva falló conv=%s", conversation.id)
+
+        if tenant.ai_global_enabled and not conversation.ai_active and latest_in is not None:
+            from app.application.ai.ai_auto_enable_service import (
+                maybe_auto_enable_ai_for_inbound,
+            )
+
+            if maybe_auto_enable_ai_for_inbound(
+                tenant=tenant,
+                conversation=conversation,
+                body=latest_in.body or "",
+                db=db,
+            ):
+                db.flush()
+                publish_conversation_updated(tenant.id, conversation)
 
         from app.application.ai.ai_service import maybe_schedule_ai_for_conversation
 
@@ -95,6 +106,49 @@ def _jids_for_conversation(conversation: Conversation) -> list[str]:
             add(f"{lid}@lid" if "@" not in lid else lid)
 
     return jids
+
+
+def import_whatsapp_history_for_ai(
+    db: Session,
+    *,
+    tenant: Tenant,
+    session: WhatsAppSession,
+    conversation: Conversation,
+    limit: int = 40,
+) -> int:
+    """Trae historial de Evolution a un chat que en Omitel parece nuevo.
+    No encola IA: solo importa. Sirve para detectar si el asesor ya hablaba en el celular."""
+    if session.active_connection_id is None:
+        return 0
+    if conversation.whatsapp_connection_id != session.active_connection_id:
+        return 0
+    jids = _jids_for_conversation(conversation)
+    if not jids:
+        return 0
+    imported = 0
+    seen_ids: set[str] = set()
+    for jid in jids:
+        try:
+            records = _load_message_records(session.instance_name, jid, limit=limit)
+        except Exception:
+            log.exception("historial WA para IA falló jid=%s conv=%s", jid, conversation.id)
+            continue
+        if not records:
+            continue
+        imported += _import_messages(
+            db,
+            tenant=tenant,
+            conversation=conversation,
+            records=records,
+            expected_phone=conversation.contact_phone,
+            expected_jid=conversation.contact_jid or "",
+            seen_evolution_ids=seen_ids,
+        )
+    if imported:
+        db.flush()
+        publish_conversation_updated(tenant.id, conversation)
+        log.info("IA hidrató %s msgs de WA conv=%s", imported, conversation.id)
+    return imported
 
 
 def pull_live_conversation_messages(

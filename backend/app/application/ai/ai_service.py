@@ -37,7 +37,11 @@ from app.application.ai.ai_appointment_service import (
     stalls_on_agenda,
     try_create_booking,
 )
-from app.application.ai.ai_auto_enable_service import owner_messages, owner_wrote_in_chat
+from app.application.ai.ai_auto_enable_service import (
+    is_whatsapp_business_greeting,
+    owner_messages,
+    owner_wrote_in_chat,
+)
 from app.application.ai.ai_classifier_service import classify_inbound_message, is_personal_chat
 from app.application.ai.ai_answer_rules_service import answer_rules_block
 from app.application.ai.ai_knowledge_service import learned_answers_block, record_missing_info
@@ -91,6 +95,7 @@ from app.application.ai.ai_transcription_service import (
 from app.application.messaging.message_service import (
     _detect_media_type_from_body,
     is_reaction_only,
+    media_caption,
     text_for_ai,
 )
 from app.application.outbound.outbound_dedup_service import mark_phone_excluded
@@ -346,32 +351,9 @@ def _owner_is_talking(db: Session, conversation: Conversation) -> bool:
 
 
 def _owner_took_over(db: Session, *, tenant: Tenant, conversation: Conversation) -> bool:
-    """El dueño le está escribiendo al cliente (panel o celular): el chat es suyo y la IA no
-    habla por él, ni en chats de clientes que atiende él ni en los personales.
-    Si se metió y luego no responde, a los 5 min la IA retoma para que el cliente no quede colgado."""
-    if not conversation.ai_active or conversation.mode != ConversationMode.AUTO.value:
-        return False
-    if not _owner_is_talking(db, conversation):
-        return False
-    conversation.ai_active = False
-    conversation.mode = ConversationMode.MANUAL.value
-    latest_in = (
-        db.query(Message)
-        .filter(
-            Message.conversation_id == conversation.id,
-            Message.direction == MessageDirection.IN.value,
-        )
-        .order_by(Message.created_at.desc())
-        .first()
-    )
-    if latest_in is not None:
-        _await_human(tenant.id, conversation.id, latest_in.id)
-    else:
-        clear_awaiting_human(conversation.id)
-    db.flush()
-    publish_conversation_updated(tenant.id, conversation)
-    log.info("El dueño tomó el chat: la IA se aparta conv=%s", conversation.id)
-    return True
+    """Antes: mensaje del celular → manual. Ahora solo el panel pasa a manual
+    (enviar desde la app, reclamar chat o interruptor de modo)."""
+    return False
 
 
 def _personal_key(conversation_id: uuid.UUID) -> str:
@@ -452,7 +434,7 @@ def _skip_like_a_person(db: Session, *, tenant: Tenant, conversation: Conversati
     turns = [
         Turn(
             inbound=m.direction == MessageDirection.IN.value,
-            body=text_for_ai(m) if m.direction == MessageDirection.IN.value else (m.body or ""),
+            body=text_for_ai(m),
             at=m.created_at,
         )
         for m in rows
@@ -559,6 +541,42 @@ def clear_awaiting_human(conversation_id: uuid.UUID) -> None:
         pass
 
 
+def pause_ai_for_human(conversation: Conversation, *, reason: str = "human") -> bool:
+    """Una asesora tomó el chat: modo manual + IA apagada para no hablar encima ni cruzar envíos.
+
+    No hace commit. Devuelve True si cambió algo. Quien llame debe publicar el update al panel.
+    """
+    changed = False
+    if conversation.mode != ConversationMode.MANUAL.value:
+        conversation.mode = ConversationMode.MANUAL.value
+        changed = True
+    if conversation.ai_active:
+        conversation.ai_active = False
+        changed = True
+    if conversation.ai_override_global:
+        conversation.ai_override_global = False
+        changed = True
+    if not conversation.ai_set_by_agent:
+        conversation.ai_set_by_agent = True
+        changed = True
+    if changed:
+        clear_awaiting_human(conversation.id)
+        log.info("IA pausada por %s conv=%s", reason, conversation.id)
+    return changed
+
+
+def pause_ai_on_phone_outbound(
+    db: Session,
+    *,
+    tenant: Tenant,
+    conversation: Conversation,
+    body: str,
+) -> bool:
+    """No-op: escribir desde el celular ya no pasa el chat a manual.
+    Solo la app (panel) cambia a manual: enviar mensaje, reclamar o el interruptor."""
+    return False
+
+
 def schedule_rescue_if_awaiting(
     tenant_id: uuid.UUID,
     conversation_id: uuid.UUID,
@@ -566,26 +584,15 @@ def schedule_rescue_if_awaiting(
     *,
     conversation: Optional[Conversation] = None,
 ) -> bool:
-    """El cliente volvió a escribir en un chat que una persona debía atender.
-    También arma el rescate si el celular se metió, contestó algo y se fue: sin esto el
-    cliente pide fotos u otra cosa y se queda colgado pensando que la IA «cerró» el chat."""
+    """El cliente volvió a escribir en un chat que una persona debía atender (p. ej. la IA
+    pasó el caso al equipo). Si un humano ya intervino a propósito (panel/celular), no
+    rearma rescate: ese chat se queda manual hasta que reactiven la IA."""
+    if conversation is not None and conversation.ai_set_by_agent:
+        return False
     if _awaiting_human_since(conversation_id) is not None:
         _schedule_rescue(tenant_id, conversation_id, message_id)
         return True
-    if conversation is not None and _silent_owner_takeover(conversation):
-        _await_human(tenant_id, conversation_id, message_id)
-        return True
     return False
-
-
-def _silent_owner_takeover(conversation: Conversation) -> bool:
-    """El dueño tomó el chat desde el celular/panel sin apagar la IA a propósito (ai_set_by_agent)."""
-    return (
-        not conversation.ai_active
-        and conversation.mode == ConversationMode.MANUAL.value
-        and not conversation.ai_set_by_agent
-        and conversation.status != ConversationStatus.EXCLUDED.value
-    )
 
 
 def _remind_owner_of_waiting_client(tenant: Tenant, conversation: Conversation, *, resumed: bool) -> None:
@@ -649,8 +656,9 @@ def rescue_unanswered_handoff(
     conversation_id: uuid.UUID,
     message_id: uuid.UUID,
 ) -> bool:
-    """Pasaron unos minutos desde que el chat quedó en manos de una persona. Si nadie le respondió
-    al cliente y él volvió a escribir, la IA retoma; si no escribió, solo se le recuerda al dueño."""
+    """Pasaron unos minutos desde que la IA pasó el chat a una persona. Si nadie intervino
+    desde la app y el cliente volvió a escribir, la IA retoma. Mensajes del celular no
+    bloquean el rescate; solo cuenta si el panel dejó el chat en manual (ai_set_by_agent)."""
     since = _awaiting_human_since(conversation_id)
     if since is None:
         return True
@@ -662,17 +670,7 @@ def rescue_unanswered_handoff(
     )
     if tenant is None or conversation is None:
         return True
-    human_replied = (
-        db.query(Message.id)
-        .filter(
-            Message.conversation_id == conversation_id,
-            Message.direction == MessageDirection.OUT.value,
-            Message.source == MessageSource.AGENT.value,
-            Message.created_at >= since,
-        )
-        .first()
-    )
-    if human_replied is not None:
+    if conversation.ai_set_by_agent:
         clear_awaiting_human(conversation_id)
         return True
     if should_ai_respond(tenant, conversation):
@@ -1255,6 +1253,29 @@ def _handle_unreadable_media(
     return True
 
 
+def _expected_ai_send_block(exc: BaseException) -> bool:
+    """Fallos normales de WhatsApp: no merecen correo rojo al desarrollador."""
+    from app.application.whatsapp.messaging_policy import MessagingPolicyError
+    from app.application.whatsapp.whatsapp_gateway import WhatsAppGatewayError
+
+    if isinstance(exc, MessagingPolicyError):
+        return True
+    if isinstance(exc, WhatsAppGatewayError):
+        lower = str(exc).lower()
+        return any(
+            token in lower
+            for token in (
+                "conectando",
+                "escanear el qr",
+                "desconect",
+                "no connected",
+                "not connected",
+                "instance does not exist",
+            )
+        )
+    return False
+
+
 def _send_generated_reply(
     db: Session,
     *,
@@ -1279,6 +1300,14 @@ def _send_generated_reply(
             ),
         )
     except Exception as exc:
+        if _expected_ai_send_block(exc):
+            # Ventana de 24h cerrada o WA sin QR: esperado; no satura el correo de errores.
+            log.warning(
+                "IA no envió conv=%s: %s",
+                conversation.id,
+                str(exc)[:200],
+            )
+            return False
         log.exception("Error enviando respuesta IA conv=%s", conversation.id)
         # Instancia borrada o sin permiso: reintentar solo gastaría otra respuesta de la IA.
         permanent = getattr(exc, "status_code", None) in (401, 403, 404)
@@ -1364,6 +1393,42 @@ def _day_in_talk(history: list[Message]) -> Optional[str]:
 def _greeting_only(flows: FlowPlan) -> Optional[AiGeneratedReply]:
     """Sin IA, el saludo del negocio igual sale: es texto fijo del dueño."""
     return AiGeneratedReply(message="", flow_id=flows.auto_id) if flows.auto_id else None
+
+
+# WhatsApp Business ya mandó «¡Hola! Bienvenido…»; si la IA lo repite el cliente ve dos saludos.
+_WA_GREETING_ALREADY_BLOCK = (
+    "\n\nEn este chat YA salió el saludo automático de WhatsApp Business "
+    "(Bienvenido / «con gusto te ayudamos» / pedir fechas). "
+    "PROHIBIDO volver a saludar con «¡Hola!», «Bienvenido» o copiar ese texto. "
+    "Responde de una a lo que pide el cliente (fechas, precio, habitación, dirección, etc.)."
+)
+
+
+def _whatsapp_business_already_greeted(history: list[Message]) -> bool:
+    return any(
+        m.direction == MessageDirection.OUT.value
+        and m.source == MessageSource.AGENT.value
+        and is_whatsapp_business_greeting(m.body or "")
+        for m in history
+    )
+
+
+def _strip_duplicate_welcome(text: str) -> str:
+    """Quita el párrafo inicial de Bienvenido si WhatsApp Business ya saludó."""
+    raw = (text or "").strip()
+    if not raw:
+        return raw
+    parts = [p.strip() for p in raw.split("\n\n") if p.strip()]
+    if not parts:
+        return raw
+    first = parts[0].lower()
+    if "bienvenido" in first or (
+        first.startswith("¡hola") and "hotel" in first and "cannes" in first
+    ):
+        parts = parts[1:]
+        if parts and "con gusto te ayudamos" in parts[0].lower() and "?" not in parts[0]:
+            parts = parts[1:]
+    return "\n\n".join(parts).strip() or raw
 
 
 def _generate_without_stalling(generate, *, booking: Optional[BookingContext], history: list[Message], **kwargs):
@@ -1531,6 +1596,57 @@ def _max_stage(a: str, b: str) -> str:
     return a if STAGE_RANK.get(a, 0) >= STAGE_RANK.get(b, 0) else b
 
 
+def _substantive_inbound_count(db: Session, conversation_id: uuid.UUID) -> int:
+    """Msgs del cliente con contenido real (no solo hola/ok/emoji): sirven para no marcar
+    interesado en el primer «¿precio?»."""
+    rows = (
+        db.query(Message.body)
+        .filter(
+            Message.conversation_id == conversation_id,
+            Message.direction == MessageDirection.IN.value,
+        )
+        .all()
+    )
+    greetings = {
+        "hola",
+        "buenas",
+        "buen dia",
+        "buen día",
+        "buenos dias",
+        "buenos días",
+        "buenas tardes",
+        "buenas noches",
+        "ok",
+        "k",
+        "si",
+        "sí",
+        "ya",
+        "gracias",
+    }
+    n = 0
+    for (body,) in rows:
+        raw = (body or "").strip()
+        if not raw or is_reaction_only(raw):
+            continue
+        caption = media_caption(raw)
+        if _detect_media_type_from_body(raw) and not caption:
+            # foto/audio sin texto cuenta como una pregunta/dato del cliente
+            n += 1
+            continue
+        lower = " ".join((caption or raw).lower().split())
+        if lower in greetings or len(lower) <= 2:
+            continue
+        n += 1
+    return n
+
+
+def _interest_min_client_messages(tenant: Tenant) -> int:
+    from app.application.platform.tenant_overrides import limit_override
+
+    raw = limit_override(tenant, "interest_min_client_messages")
+    return max(0, int(raw or 0))
+
+
 def _apply_stage(
     db: Session,
     *,
@@ -1543,6 +1659,19 @@ def _apply_stage(
 ) -> None:
     if stage == STAGE_CHATTING:
         return
+    # Interesado prematuro: algunos negocios (ej. glamping) quieren 2–3 preguntas de producto
+    # antes de etiquetar. El «cierre» (ya quiere reservar/pagar) sí marca de una.
+    min_msgs = _interest_min_client_messages(tenant)
+    if min_msgs > 0 and stage == STAGE_INTERESTED:
+        engaged = _substantive_inbound_count(db, conversation.id)
+        if engaged < min_msgs:
+            log.info(
+                "IA no marca interesado aún conv=%s: %s/%s msgs del cliente",
+                conversation.id,
+                engaged,
+                min_msgs,
+            )
+            return
     changed = conversation.interest_status != ConversationInterest.INTERESTED.value
     conversation.interest_status = ConversationInterest.INTERESTED.value
     chosen_line = f"Eligió: *{chosen}*\n" if chosen else ""
@@ -1560,8 +1689,8 @@ def _apply_stage(
         log.info("Cliente eligió producto conv=%s", conversation.id)
     if stage == STAGE_CLOSING:
         # La IA no suelta el chat: un cliente listo para comprar no puede quedar hablándole al vacío
-        # (a veces la última respuesta le acaba de hacer una pregunta). Se aparta cuando el dueño
-        # le escribe; ver _owner_took_over.
+        # (a veces la última respuesta le acaba de hacer una pregunta). Se aparta cuando escriben
+        # desde la app (panel); el celular ya no fuerza modo manual.
         _mark_handed_off(conversation.id)
         _mark_awaiting_owner(tenant.id, conversation.id, message.id)
         changed = True
@@ -2149,7 +2278,8 @@ def _process_qualify(
 
     start_typing(db, session=session, conversation=conversation)
     history = _load_history(db, conversation.id)
-    is_first_contact = not any(m.direction == MessageDirection.OUT.value for m in history)
+    wa_greeted = _whatsapp_business_already_greeted(history)
+    is_first_contact = (not any(m.direction == MessageDirection.OUT.value for m in history)) and not wa_greeted
     shortcuts = annotate_sent_shortcuts(get_shortcuts(db, tenant.id), conversation.id)
     flows = plan_for_conversation(db, tenant.id, conversation.id, shortcuts, is_first_contact=is_first_contact)
     products = list_products(db, tenant.id)
@@ -2172,12 +2302,13 @@ def _process_qualify(
             + notes_prompt_block(conversation)
             + returning_block(history)
             + (WIN_BACK_BLOCK if win_back else "")
+            + (_WA_GREETING_ALREADY_BLOCK if wa_greeted else "")
             + _team_style(db, tenant.id),
             flows=flows,
         )
     except DeepSeekError as exc:
         log.warning("IA qualify sin respuesta conv=%s: %s", conversation.id, exc)
-        generated_reply = _greeting_only(flows)
+        generated_reply = None if wa_greeted else _greeting_only(flows)
     if generated_reply is None or not (generated_reply.message.strip() or generated_reply.flow_id):
         return _handle_ai_unavailable(
             db,
@@ -2187,6 +2318,12 @@ def _process_qualify(
             session=session,
             is_first_contact=is_first_contact,
         )
+
+    if wa_greeted and generated_reply.message.strip():
+        cleaned = _strip_duplicate_welcome(generated_reply.message)
+        if cleaned != generated_reply.message:
+            generated_reply = replace(generated_reply, message=cleaned)
+            log.info("IA omitió saludo duplicado (WhatsApp Business ya saludó) conv=%s", conversation.id)
 
     increment_daily_reply_count(tenant.id)
     if remember(conversation, generated_reply.notes):
@@ -2253,7 +2390,8 @@ def _process_full_reply(
 
     start_typing(db, session=session, conversation=conversation)
     history = _load_history(db, conversation.id)
-    is_first_contact = not any(m.direction == MessageDirection.OUT.value for m in history)
+    wa_greeted = _whatsapp_business_already_greeted(history)
+    is_first_contact = (not any(m.direction == MessageDirection.OUT.value for m in history)) and not wa_greeted
     shortcuts = annotate_sent_shortcuts(get_shortcuts(db, tenant.id), conversation.id)
     flows = plan_for_conversation(db, tenant.id, conversation.id, shortcuts, is_first_contact=is_first_contact)
     products = list_products(db, tenant.id)
@@ -2274,12 +2412,13 @@ def _process_full_reply(
             + notes_prompt_block(conversation)
             + returning_block(history)
             + (WIN_BACK_BLOCK if win_back else "")
+            + (_WA_GREETING_ALREADY_BLOCK if wa_greeted else "")
             + _team_style(db, tenant.id),
             flows=flows,
         )
     except DeepSeekError as exc:
         log.warning("IA sin respuesta conv=%s: %s", conversation.id, exc)
-        generated_reply = _greeting_only(flows)
+        generated_reply = None if wa_greeted else _greeting_only(flows)
     if generated_reply is None or not (generated_reply.message.strip() or generated_reply.flow_id):
         return _handle_ai_unavailable(
             db,
@@ -2289,6 +2428,12 @@ def _process_full_reply(
             session=session,
             is_first_contact=is_first_contact,
         )
+
+    if wa_greeted and generated_reply.message.strip():
+        cleaned = _strip_duplicate_welcome(generated_reply.message)
+        if cleaned != generated_reply.message:
+            generated_reply = replace(generated_reply, message=cleaned)
+            log.info("IA omitió saludo duplicado (WhatsApp Business ya saludó) conv=%s", conversation.id)
 
     increment_daily_reply_count(tenant.id)
     if remember(conversation, generated_reply.notes):
@@ -2357,7 +2502,23 @@ def process_ai_reply(
         reason = ai_block_reason(tenant, conversation) or "desconocido"
         log.info("IA skip conv=%s: %s", conversation_id, reason)
         return True
+
+    # Chat «nuevo» en Omitel: el asesor pudo llevar la venta en el celular y el historial
+    # no llegó por webhook (LID / sync). Hidratar antes de saludar como bienvenida.
+    if _is_first_contact(db, conversation_id):
+        try:
+            from app.application.sync.live_sync_service import import_whatsapp_history_for_ai
+
+            import_whatsapp_history_for_ai(
+                db, tenant=tenant, session=session, conversation=conversation
+            )
+            db.refresh(conversation)
+        except Exception:
+            log.exception("No se pudo hidratar historial WA conv=%s", conversation_id)
+
     if _owner_took_over(db, tenant=tenant, conversation=conversation):
+        return True
+    if not should_ai_respond(tenant, conversation):
         return True
 
     # «¿Qué diferencia hay?» tras dos pantallazos seguidos: los jobs de las imágenes se saltan

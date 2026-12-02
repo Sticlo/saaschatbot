@@ -14,19 +14,49 @@ class WhatsAppConnectRequest(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=32)
 
 
+class WhatsAppMetaConnectRequest(BaseModel):
+    """Credenciales Cloud API (Meta / BSP). Sin QR."""
+
+    phone_number_id: str = Field(min_length=5, max_length=64)
+    access_token: str = Field(min_length=20, max_length=4096)
+    waba_id: Optional[str] = Field(default=None, max_length=64)
+    display_phone: Optional[str] = Field(default=None, max_length=32)
+
+
+class WhatsAppEmbeddedSignupCompleteRequest(BaseModel):
+    """Resultado de Embedded Signup (FB.login code + datos de la sesión)."""
+
+    code: str = Field(min_length=8, max_length=2048)
+    phone_number_id: str = Field(min_length=5, max_length=64)
+    waba_id: str = Field(min_length=5, max_length=64)
+
+
+class WhatsAppEmbeddedSignupConfigResponse(BaseModel):
+    enabled: bool
+    app_id: Optional[str] = None
+    config_id: Optional[str] = None
+    graph_api_version: str = "v21.0"
+    feature_type: Optional[str] = None
+
+
 class WhatsAppConnectResponse(BaseModel):
     instance_name: str
     status: str
+    provider: str = "evolution"
     qr_base64: Optional[str] = None
     qr_updated_at: Optional[datetime] = None
     phone_number: Optional[str] = None
     pairing_code: Optional[str] = None
+    meta_phone_number_id: Optional[str] = None
 
 
 class WhatsAppStatusResponse(BaseModel):
     instance_name: str
     status: str
+    provider: str = "evolution"
     phone_number: Optional[str] = None
+    # Número fijo del negocio: el único que Omitel acepta al vincular.
+    phone_lock: Optional[str] = None
     qr_base64: Optional[str] = None
     qr_updated_at: Optional[datetime] = None
     pairing_code: Optional[str] = None
@@ -34,6 +64,7 @@ class WhatsAppStatusResponse(BaseModel):
     last_connected_at: Optional[datetime] = None
     last_disconnected_at: Optional[datetime] = None
     chatwoot_inbox_url: Optional[str] = None
+    meta_phone_number_id: Optional[str] = None
 
 
 class SendMessageRequest(BaseModel):
@@ -68,6 +99,13 @@ class ConversationResponse(BaseModel):
     display_name: str = ""
     display_phone: str = ""
     last_message_preview: str = ""
+    assigned_user_id: Optional[uuid.UUID] = None
+    assignee_name: str = ""
+    assignee_color: Optional[str] = None
+
+
+class ConversationAssigneeUpdate(BaseModel):
+    user_id: Optional[uuid.UUID] = None
 
 
 def serialize_conversation(
@@ -76,6 +114,8 @@ def serialize_conversation(
     display_name_override: str | None = None,
     last_message_preview: str = "",
     linked_phone: str | None = None,
+    assignee_name: str = "",
+    assignee_color: str | None = None,
 ) -> dict:
     from app.shared.core.phone import is_placeholder_contact_name
 
@@ -92,6 +132,7 @@ def serialize_conversation(
             conversation.contact_phone,
             contact_jid=jid,
         )
+    assigned_id = getattr(conversation, "assigned_user_id", None)
     response = ConversationResponse.model_validate(conversation).model_copy(
         update={
             "display_name": resolved_name,
@@ -101,6 +142,9 @@ def serialize_conversation(
                 linked_phone=linked_phone or "",
             ),
             "last_message_preview": last_message_preview,
+            "assigned_user_id": assigned_id,
+            "assignee_name": assignee_name or "",
+            "assignee_color": assignee_color,
         }
     )
     return response.model_dump(mode="json")

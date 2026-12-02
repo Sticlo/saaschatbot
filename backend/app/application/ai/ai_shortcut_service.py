@@ -48,6 +48,9 @@ eso (aunque lo diga con otras palabras), envía ese atajo en esa respuesta.
 Si un atajo dice "ya enviado en este chat", NO lo vuelvas a enviar: responde con la
 información que conoces o recuérdale que se lo compartiste arriba. Solo reenvíalo si el
 cliente lo pide otra vez de forma explícita (por ejemplo "mándamelo de nuevo").
+- Si pregunta por abono, anticipo, cómo separar/reservar, formulario, contrato o datos de pago:
+  responde SOLO en texto (shortcut_id null). PROHIBIDO reenviar el PDF/portafolio/catálogo del
+  servicio en esa respuesta. El PDF solo si pide explícitamente catálogo, portafolio, PDF u opciones.
 - Si en message dices que envías, compartes o pasas algo ("te lo envío", "aquí tienes el menú"),
   pon su shortcut_id en esa misma respuesta. Nunca prometas un envío sin shortcut_id.
 - Usa solo shortcut_id de la lista de arriba. No inventes ids.
@@ -124,9 +127,12 @@ def reply_format_instruction(
     if has_photos:
         rules.append(
             f'- photo_ref = ref de un producto con 📷 cuando el cliente quiere verlo (también si dice '
-            f'«mostrar», «cómo es», «ver la habitación» o pide video), "{PHOTOS_ALL}" si pide ver todas, '
-            "ambas o las habitaciones en general. Si dices «Mira 👇» o que le pasas fotos, photo_ref "
-            "OBLIGATORIO: sin eso el cliente no recibe nada. Si no toca mostrar, null."
+            f'«mostrar», «cómo es», «ver la habitación» o pide video), "{PHOTOS_ALL}" solo si pide ver '
+            "todas/ambas sin nombrar marca. Preferí 1 producto concreto: mandar el catálogo entero en "
+            "ráfaga arriesga el número. Si pide catálogo o fotos de una marca (Singer, KANSEW…), "
+            "usa refs de ESA marca — nunca \"todas\" del inventario ni otra marca. Si dices «Mira 👇» "
+            "o que le pasas fotos, photo_ref OBLIGATORIO: sin eso el cliente no recibe nada. "
+            "Si no toca mostrar, null."
         )
     if not booking_enabled:
         rules.append(
@@ -419,6 +425,56 @@ def infer_promised_shortcut(message: str, client_text: str, shortcuts: list[dict
 
 _PAYMENT_RE = re.compile(r"\bpag|nequi|daviplata|transfer|consign|bancolombia|\bllave\b|numero de cuenta")
 
+# Abono / reserva: la IA a veces reenvía el PDF del servicio aunque solo preguntaron cómo separar.
+_RESERVATION_ADMIN_RE = re.compile(
+    r"\babono\b|\banticipos?\b|\bsepara(?:r|cion|ciones|do|da|mos|n)?\b"
+    r"|\breserv(?:a|ar|as|arlo|arla|amos)\b|\bformulario\b|\bcontrato\b"
+    r"|\bdatos\s+(?:para\s+)?(?:la\s+)?reserv|\bdatos\s+(?:de\s+)?pago\b"
+    r"|\bc[oó]mo\s+(?:se\s+)?(?:paga|pago|separ|reserv)"
+    r"|\bqu[eé]\s+(?:debo|hay\s+que|se\s+debe|tengo\s+que)\s+(?:dejar|pagar|hacer|enviar)"
+    r"|\b(?:tiene|hay|debo|tengo)\s+que\s+dejar\b|\bdejar\s+alg[uú]n"
+    r"|\bde\s+cu[aá]nto\s+(?:es\s+)?(?:el\s+)?abono\b|\bcu[aá]nto\s+(?:es\s+)?(?:el\s+)?abono\b"
+)
+_EXPLICIT_CATALOG_ASK_RE = re.compile(
+    r"\bcatalogos?\b|\bportafolios?\b|\bpdf\b|\bbrochure\b|\barchivos?\b"
+    r"|\b(?:manda|envia|pasa|comparte)(?:me)?\s+(?:el|la|los|las)?\s*"
+    r"(?:pdf|catalogo|portafolio|archivo|opciones|paquetes)"
+    r"|\bver\s+(?:el|la|los|las)?\s*(?:pdf|catalogo|portafolio|opciones|paquetes)\b"
+)
+
+
+def asks_reservation_admin(client_text: str) -> bool:
+    """True si pregunta por abono/reserva/separar y NO está pidiendo el catálogo/PDF."""
+    plain = _plain(client_text)
+    if not plain or not _RESERVATION_ADMIN_RE.search(plain):
+        return False
+    return not bool(_EXPLICIT_CATALOG_ASK_RE.search(plain))
+
+
+def _document_shortcut(shortcuts: list[dict], shortcut_id: Optional[str]) -> Optional[dict]:
+    if not shortcut_id:
+        return None
+    for shortcut in shortcuts:
+        if str(shortcut.get("id")) == str(shortcut_id) and shortcut.get("type") in ATTACHMENT_TYPES:
+            return shortcut
+    return None
+
+
+def strip_catalog_on_reservation_ask(
+    reply: "AiGeneratedReply", *, client_text: str, shortcuts: list[dict]
+) -> "AiGeneratedReply":
+    """«¿Hay que dejar abono?» → texto sí; PDF de animación/baby shower no."""
+    if not asks_reservation_admin(client_text):
+        return reply
+    doc = _document_shortcut(shortcuts, reply.shortcut_id)
+    if doc is None:
+        return reply
+    log.info(
+        "Pregunta de abono/reserva: se omite PDF/atajo «%s»",
+        doc.get("label") or reply.shortcut_id,
+    )
+    return replace(reply, shortcut_id=None)
+
 
 def _single_file_matches(shortcut: dict, text: str) -> bool:
     """«Te paso las tarifas» con un solo archivo, que es el de pagar por Nequi: no es eso lo prometido."""
@@ -453,8 +509,84 @@ def file_choice_message(message: str, choices: list[dict]) -> str:
 
 PHOTOS_ALL = "todas"
 _ALL_WORDS = frozenset({PHOTOS_ALL, "todos", "all"})
-MAX_PRODUCTS_PER_PHOTO_REPLY = 6
+
+
+def _max_products_per_photo_reply() -> int:
+    from app.config import settings
+
+    try:
+        return max(1, int(getattr(settings, "ai_max_products_per_photo_reply", 3)))
+    except (TypeError, ValueError):
+        return 3
+
+
+def _max_photos_per_product_send() -> int:
+    from app.config import settings
+
+    try:
+        return max(1, int(getattr(settings, "ai_max_photos_per_product_send", 2)))
+    except (TypeError, ValueError):
+        return 2
 _ALL_RE = re.compile(r"\btod[ao]s\b|\bamb[ao]s\b|\blas\s+dos\b|\blos\s+dos\b|\ben\s+general\b")
+_BRAND_REF_PREFIX = "marca:"
+# Marcas de máquina / coser: si el cliente pide «catálogo Singer», NUNCA mandar KANSEW/JACK/etc.
+_KNOWN_BRANDS = frozenset(
+    {
+        "singer",
+        "kansew",
+        "kingter",
+        "brother",
+        "juki",
+        "janome",
+        "yamata",
+        "milenio",
+        "jack",
+        "typical",
+        "siruba",
+        "pegasus",
+        "toyota",
+        "elna",
+        "necchi",
+        "zoje",
+        "sunstar",
+        "rimoldi",
+        "kansai",
+        "kanse",
+        "consew",
+    }
+)
+
+
+def brand_photos_ref(brand: str) -> str:
+    return f"{_BRAND_REF_PREFIX}{_plain(brand)}"
+
+
+def parse_brand_photos_ref(ref: Optional[str]) -> Optional[str]:
+    if not ref or not str(ref).startswith(_BRAND_REF_PREFIX):
+        return None
+    brand = _plain(str(ref)[len(_BRAND_REF_PREFIX) :])
+    return brand or None
+
+
+def _mentioned_brand(*texts: str) -> Optional[str]:
+    """Primera marca conocida en el texto del cliente/respuesta (p. ej. Singer)."""
+    combined = _plain(" ".join(t for t in texts if t))
+    if not combined:
+        return None
+    # Más largas primero: «kansew» antes que «kanse».
+    for brand in sorted(_KNOWN_BRANDS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(brand)}\b", combined):
+            return brand
+    return None
+
+
+def _products_of_brand(products: list, brand: str) -> list:
+    needle = _plain(brand)
+    return [p for p in products if needle in _plain(getattr(p, "name", "") or "")]
+
+
+def _product_matches_brand(product, brand: str) -> bool:
+    return brand in _plain(getattr(product, "name", "") or "")
 
 # No solo «foto»: «mostrar la habitación», «cómo es», «ver ambas», «mándame un video».
 _ASKS_PHOTO_RE = re.compile(
@@ -463,9 +595,13 @@ _ASKS_PHOTO_RE = re.compile(
     r"|\b(?:como|cómo)\s+(?:es|son|se\s+ve(?:n)?)\b"
     r"|\b(?:quiero|puedo|dejame|déjame|para)\s+ver\b"
     r"|\bver\s+(?:la\s+|las\s+|el\s+|los\s+)?(?:habitacion|habitaciones|fotos?|ambas|las\s+dos)"
+    # «Si me gustaría verla», «quiero verla», «para verlo»: ver + clítico, sin espacio.
+    r"|\b(?:me\s+)?gustar[ií]a\s+ver(?:la|lo|las|los)?\b"
+    r"|\b(?:quiero|puedo|dejame|déjame|para|vamos\s+a)\s+ver(?:la|lo|las|los)\b"
+    r"|\bver(?:la|lo|las|los)\b"
 )
 _SHOWS_RE = re.compile(
-    r"\bmira\b|\baqui\s+(?:estan|esta|las|la|van|te\s+va)\b"
+    r"\bmira\b|\bmire\b|\baqui\s+(?:estan|esta|las|la|van|te\s+va)\b"
     r"|\bte\s+(?:las?|los?)\s+(?:paso|mando|envio|comparto)\b"
 )
 _OFFERS_PHOTO_RE = re.compile(
@@ -502,20 +638,106 @@ def shows_photos(message: str, client_text: str, recent: tuple[str, ...] = ()) -
     return bool(_PRODUCT_SHOW_RE.search(reply) or _OFFERS_PHOTO_RE.search(reply))
 
 
+def _first_mention_pos(text: str, product) -> int:
+    """Posición de la primera palabra distintiva del producto (≥4 letras) en el texto plano."""
+    plain = _plain(text)
+    for word in re.split(r"\W+", _plain(product.name)):
+        if len(word) < 4:
+            continue
+        pos = plain.find(word)
+        if pos >= 0:
+            return pos
+    return 10**9
+
+
+def _model_keys(text: str) -> set[str]:
+    """Referencias de modelo en texto: KS757F, KS-558D4, KT-3200 → ks757f, ks558d4, kt3200."""
+    keys: set[str] = set()
+    for raw in re.findall(r"[a-z0-9][a-z0-9\-_/]{2,}", _plain(text)):
+        if not any(c.isdigit() for c in raw):
+            continue
+        # Precios / cantidades largas no son modelos.
+        digits = "".join(c for c in raw if c.isdigit())
+        if raw.replace("-", "").replace("/", "").isdigit() and len(digits) >= 5:
+            continue
+        keys.add(raw.replace("-", "").replace("/", "").replace("_", ""))
+    return keys
+
+
+def _match_product_by_model(text: str, products: list, *, require_photos: bool = True):
+    """Prioriza el código de modelo (KS757F) sobre palabras genéricas (KANSEW, fileteadora).
+    `require_photos=False` también encuentra productos sin foto (para no mandar otro parecido)."""
+    mentioned = _model_keys(text)
+    if not mentioned:
+        return None
+    hits: list[tuple[int, int, object]] = []
+    plain = _plain(text)
+    for product in products:
+        if require_photos and not getattr(product, "photos", None):
+            continue
+        overlap = _model_keys(product.name) & mentioned
+        if not overlap:
+            continue
+        strength = max(len(m) for m in overlap)
+        # Primera aparición del modelo en el texto (sin guiones).
+        pos = min((plain.find(m) for m in overlap if m in plain), default=10**9)
+        if pos >= 10**9:
+            # El texto trae guiones (ks-757f) y la clave no: buscar fragmento con dígitos.
+            pos = _first_mention_pos(text, product)
+        hits.append((strength, pos, product))
+    if not hits:
+        return None
+    hits.sort(key=lambda item: (-item[0], item[1]))
+    return hits[0][2]
+
+
+def _named_product_in_thread(
+    message: str, client_text: str, products: list, recent: tuple[str, ...] = ()
+):
+    """Producto nombrado en la respuesta, el pedido o el hilo (con o sin foto)."""
+    for text in (message, client_text, *recent):
+        if not (text or "").strip():
+            continue
+        named = _ref_in_text(text, products) or _match_product_by_model(
+            text, products, require_photos=False
+        )
+        if named is not None:
+            return named
+    return None
+
+
 def _best_product(text: str, products: list):
+    by_model = _match_product_by_model(text, products, require_photos=True)
+    if by_model is not None:
+        return by_model
     text = " " + " ".join(re.findall(r"\w+", _plain(text))) + " "
     scored = []
     for product in products:
         words = [w for w in re.split(r"\W+", _plain(product.name)) if len(w) >= 3]
+        # Marca genérica sola no debe ganar: muchas KANSEW distintas.
         score = sum(1 for w in words if f" {w} " in text or f" {w}s " in text)
         if score:
             scored.append((score, product))
     if not scored:
         return None
     scored.sort(key=lambda item: item[0], reverse=True)
-    if len(scored) > 1 and scored[0][0] == scored[1][0]:
-        return None
-    return scored[0][1]
+    top = scored[0][0]
+    tied = [p for s, p in scored if s == top]
+    if len(tied) == 1:
+        return tied[0]
+    # Empate (p. ej. dos fileteadoras en la misma cotización): la que aparece primero
+    # en el texto — suele ser la recomendación principal antes del «si quiere algo más económico».
+    tied.sort(key=lambda p: _first_mention_pos(text, p))
+    return tied[0]
+
+
+def _no_photo_for_product_message(product) -> str:
+    name = (getattr(product, "name", None) or "esa referencia").strip()
+    return (
+        f"Disculpe: {name} no tiene foto cargada por aquí. "
+        "Si quiere verla, puede pasar por La Alquería "
+        "(Carrera 52c # 41b-22 sur o Carrera 52c # 43-35 sur), L–S 8:00 a.m.–6:00 p.m."
+    )
 
 
 def infer_photo_ref(
@@ -523,21 +745,50 @@ def infer_photo_ref(
 ) -> Optional[str]:
     """«¡Claro! Mira 👇» sin photo_ref: el cliente se queda sin las fotos que pidió.
     `recent`: lo último que se habló, del más nuevo al más viejo. Un «fotos» a secas es del
-    producto del que se venía hablando."""
+    producto del que se venía hablando.
+    Si el modelo nombrado no tiene foto, no se inventa otra (p. ej. KINGTER parecida).
+    Si pide catálogo de una marca (Singer), solo fotos de esa marca — nunca todo el inventario."""
     if not shows_photos(message, client_text, recent):
         return None
     with_photos = [p for p in products if p.photos]
     if not with_photos:
         return None
     asked = _plain(client_text)
+    brand = _mentioned_brand(client_text) or _mentioned_brand(message)
+    if brand:
+        brand_photos = [p for p in with_photos if _product_matches_brand(p, brand)]
+        if not brand_photos:
+            return None
+        named = _named_product_in_thread(message, client_text, brand_photos, recent)
+        if named is not None:
+            return product_ref(named) if getattr(named, "photos", None) else None
+        named = _best_product(f"{client_text} {message}", brand_photos)
+        if named is not None:
+            return product_ref(named)
+        # Catálogo / «las Singer»: varias de esa marca, no KANSEW ni JACK.
+        if len(brand_photos) == 1:
+            return product_ref(brand_photos[0])
+        return brand_photos_ref(brand)
+
     if len(with_photos) > 1 and (
         _ALL_RE.search(asked) or _ALL_RE.search(_plain(message))
     ):
         return PHOTOS_ALL
-    named = _ref_in_text(message, with_photos) or _best_product(f"{client_text} {message}", with_photos)
+
+    named = _named_product_in_thread(message, client_text, products, recent)
+    if named is not None:
+        if not getattr(named, "photos", None):
+            # KS20U53D sin foto ≠ mandar KT-20U53D.
+            return None
+        return product_ref(named)
+
+    # Sin modelo claro en el hilo: heurística suave (habitaciones / un solo producto).
+    named = (
+        _best_product(f"{client_text} {message}", with_photos)
+    )
     if named is None:
         for text in recent:
-            named = _ref_in_text(text, with_photos) or _best_product(text, with_photos)
+            named = _best_product(text, with_photos)
             if named is not None:
                 break
     if named is None and len(with_photos) == 1:
@@ -548,6 +799,65 @@ def infer_photo_ref(
         # «Ver ambas / todas / las habitaciones»: mandar todas. «¿Tienes fotos?» a secas → preguntar cuál.
         return PHOTOS_ALL
     return product_ref(named) if named is not None else None
+
+
+def _narrow_photo_ref_to_asked_brand(
+    reply: "AiGeneratedReply",
+    *,
+    client_text: str,
+    products: list,
+    recent: tuple[str, ...] = (),
+) -> "AiGeneratedReply":
+    """«Catálogo Singer» + photo_ref=todas → solo Singer. Nunca KANSEW/JACK por error."""
+    brand = _mentioned_brand(client_text)
+    if not brand:
+        return reply
+    brand_products = _products_of_brand(products, brand)
+    brand_with_photos = [p for p in brand_products if getattr(p, "photos", None)]
+    if not brand_with_photos:
+        if reply.photo_ref:
+            log.info("Cliente pidió marca %s sin fotos; se quita adjunto", brand)
+            return replace(reply, photo_ref=None)
+        return reply
+
+    ref = reply.photo_ref
+    brand_ref = parse_brand_photos_ref(ref)
+    if brand_ref == brand:
+        return reply
+
+    wrong = False
+    if ref == PHOTOS_ALL or ref in _ALL_WORDS:
+        wrong = True
+    elif brand_ref and brand_ref != brand:
+        wrong = True
+    elif ref and ref not in _ALL_WORDS and not brand_ref:
+        by_ref = {product_ref(p): p for p in products}
+        attached = by_ref.get(ref)
+        if attached is not None and not _product_matches_brand(attached, brand):
+            wrong = True
+        elif attached is None:
+            wrong = True
+
+    if not wrong and ref:
+        return reply
+
+    # «Catálogo / ver las Singer»: varias de la marca. Un solo modelo solo si pidió ese.
+    catalog_ask = bool(
+        re.search(r"\bcatalog(?:o|os)?\b|\blas\s+\w+\s+que\s+tienen\b", _plain(client_text))
+        or re.search(r"\bcomparto\s+las\s+" + re.escape(brand), _plain(reply.message))
+    )
+    if catalog_ask and len(brand_with_photos) > 1:
+        log.info("Fotos limitadas a marca %s (%s productos, pedido catálogo)", brand, len(brand_with_photos))
+        return replace(reply, photo_ref=brand_photos_ref(brand))
+
+    named = _named_product_in_thread(reply.message, client_text, brand_products, recent)
+    if named is not None and getattr(named, "photos", None):
+        log.info("Fotos limitadas a marca %s → modelo %s", brand, named.name)
+        return replace(reply, photo_ref=product_ref(named))
+    if len(brand_with_photos) == 1:
+        return replace(reply, photo_ref=product_ref(brand_with_photos[0]))
+    log.info("Fotos limitadas a marca %s (%s productos)", brand, len(brand_with_photos))
+    return replace(reply, photo_ref=brand_photos_ref(brand))
 
 
 _REF_RE = re.compile(r"\b(?:ref(?:erencia)?\.?\s*[:=#]?\s*)?([0-9a-f]{8})\b", re.IGNORECASE)
@@ -583,6 +893,29 @@ def photo_choice_message(products: list) -> str:
     return f"¡Claro! ¿De cuál quieres ver fotos: {listed}? 📸"
 
 
+def _photo_ref_matches_named_model(
+    photo_ref: Optional[str],
+    message: str,
+    products: list,
+    *,
+    client_text: str = "",
+    recent: tuple[str, ...] = (),
+) -> bool:
+    """True si el adjunto es el mismo modelo que nombra el hilo (o el hilo no nombra modelo)."""
+    if not photo_ref or photo_ref == PHOTOS_ALL:
+        return True
+    brand = parse_brand_photos_ref(photo_ref)
+    if brand:
+        named = _named_product_in_thread(message, client_text, products, recent)
+        if named is None:
+            return True
+        return _product_matches_brand(named, brand)
+    named = _named_product_in_thread(message, client_text, products, recent)
+    if named is None:
+        return True
+    return product_ref(named) == photo_ref
+
+
 def attach_promised_media(
     reply: "AiGeneratedReply",
     *,
@@ -591,16 +924,62 @@ def attach_promised_media(
     shortcuts: list[dict],
     recent: tuple[str, ...] = (),
 ) -> "AiGeneratedReply":
-    """«Mira 👇» o «te lo envío» sin adjunto: se adjunta lo prometido o se pregunta cuál."""
+    """«Mira 👇» o «te lo envío» sin adjunto: se adjunta lo prometido o se pregunta cuál.
+    Si la IA nombra KS20U53D sin foto, NO se manda la KINGTER parecida.
+    Si pide catálogo de una marca, no se manda el inventario entero (todas las marcas).
+    Si pregunta abono/reserva, no se reenvía el PDF del servicio."""
+    reply = strip_catalog_on_reservation_ask(reply, client_text=client_text, shortcuts=shortcuts)
+    reply = _narrow_photo_ref_to_asked_brand(
+        reply, client_text=client_text, products=products, recent=recent
+    )
+    named = _named_product_in_thread(reply.message, client_text, products, recent)
+
+    if named is not None and not getattr(named, "photos", None):
+        # Modelo claro pero sin foto: quitar adjunto erróneo y no prometer 👇 vacío.
+        if reply.photo_ref or shows_photos(reply.message, client_text, recent):
+            log.info(
+                "Producto %s sin foto; no se adjunta otro modelo parecido",
+                named.name,
+            )
+            return replace(reply, photo_ref=None, message=_no_photo_for_product_message(named))
+
+    if (
+        reply.photo_ref
+        and reply.photo_ref != PHOTOS_ALL
+        and not parse_brand_photos_ref(reply.photo_ref)
+        and products
+        and not _photo_ref_matches_named_model(
+            reply.photo_ref,
+            reply.message,
+            products,
+            client_text=client_text,
+            recent=recent,
+        )
+    ):
+        if named is not None and getattr(named, "photos", None):
+            log.info(
+                "IA adjuntó foto de otro producto; se corrige al modelo del hilo (%s)",
+                named.name,
+            )
+            reply = replace(reply, photo_ref=product_ref(named))
+        else:
+            log.info("IA adjuntó foto que no coincide con el modelo hablado; se quita")
+            reply = replace(reply, photo_ref=None)
+
     if reply.photo_ref is None and reply.shortcut_id is None and shows_photos(reply.message, client_text, recent):
         shown = infer_photo_ref(reply.message, client_text, products, recent)
         if shown:
             log.info("IA dijo que mostraba fotos sin photo_ref; se adjuntan")
             return replace(reply, photo_ref=shown)
+        if named is not None and not getattr(named, "photos", None):
+            return replace(reply, message=_no_photo_for_product_message(named))
         if any(p.photos for p in products):
             log.info("IA dijo que mostraba fotos sin decir de cuál; se pregunta")
             return replace(reply, message=photo_choice_message(products))
     if reply.shortcut_id is None and reply.photo_ref is None:
+        if asks_reservation_admin(client_text):
+            # No inferir PDF de «animación» solo porque el texto habla del paquete al explicar el abono.
+            return reply
         promised = infer_promised_shortcut(reply.message, client_text, shortcuts)
         if promised:
             log.info("IA prometió un atajo sin adjuntarlo; se adjunta")
@@ -711,6 +1090,9 @@ def _chosen(raw: Any) -> str:
 
 def _photo_ref(raw: Any, valid: frozenset[str]) -> Optional[str]:
     ref = str(raw or "").strip().lower().removeprefix("ref=")
+    brand = parse_brand_photos_ref(ref)
+    if brand and valid:
+        return brand_photos_ref(brand)
     if ref in _ALL_WORDS and valid:
         return PHOTOS_ALL
     return ref if ref in valid else None
@@ -845,12 +1227,27 @@ def send_reply_with_shortcut(
     if not text:
         return
 
+    from app.application.messaging.message_service import is_media_placeholder_text
+
+    # La IA a veces copia "[audio]" / "[image]" del historial; eso no es una nota de voz real.
+    if is_media_placeholder_text(text):
+        log.warning(
+            "IA quiso enviar placeholder de media como texto; se omite conv=%s body=%r",
+            conversation.id,
+            text[:40],
+        )
+        text = ""
+        if not reply.shortcut_id and not reply.photo_ref and not reply.flow_id:
+            return
+
     shortcut = (
         _shortcut_to_send(db, tenant=tenant, conversation=conversation, reply=reply, allow_resend=allow_resend)
         if reply.shortcut_id
         else None
     )
-    if shortcut is not None and shortcut.get("type") in ATTACHMENT_TYPES and len(text) <= CAPTION_MAX_CHARS:
+    if not text and shortcut is None and not reply.photo_ref:
+        return
+    if shortcut is not None and shortcut.get("type") in ATTACHMENT_TYPES and text and len(text) <= CAPTION_MAX_CHARS:
         # Texto y archivo en un solo mensaje: la mitad de envíos, y el mismo PDF tras el mismo texto
         # cientos de veces al día es lo que WhatsApp marca como envío automático.
         mark_customer_messages_read(db, session=session, conversation=conversation)
@@ -859,19 +1256,30 @@ def send_reply_with_shortcut(
         )
         log.info("IA envió atajo con su texto tenant=%s conv=%s label=%s", tenant.id, conversation.id, shortcut.get("label"))
     else:
-        send_text_message(
+        if text:
+            send_text_message(
+                db,
+                tenant=tenant,
+                session=session,
+                conversation=conversation,
+                text=text,
+                source=MessageSource.BOT.value,
+            )
+        if shortcut is not None:
+            _send_reply_shortcut(db, tenant=tenant, session=session, conversation=conversation, shortcut=shortcut)
+    brand = parse_brand_photos_ref(reply.photo_ref)
+    if reply.photo_ref == PHOTOS_ALL:
+        send_all_product_photos(
+            db, tenant=tenant, session=session, conversation=conversation, allow_resend=allow_resend
+        )
+    elif brand:
+        send_all_product_photos(
             db,
             tenant=tenant,
             session=session,
             conversation=conversation,
-            text=text,
-            source=MessageSource.BOT.value,
-        )
-        if shortcut is not None:
-            _send_reply_shortcut(db, tenant=tenant, session=session, conversation=conversation, shortcut=shortcut)
-    if reply.photo_ref == PHOTOS_ALL:
-        send_all_product_photos(
-            db, tenant=tenant, session=session, conversation=conversation, allow_resend=allow_resend
+            allow_resend=allow_resend,
+            brand=brand,
         )
     elif reply.photo_ref:
         send_product_photos(
@@ -891,9 +1299,14 @@ def send_all_product_photos(
     session: WhatsAppSession,
     conversation: Conversation,
     allow_resend: bool = False,
+    brand: Optional[str] = None,
 ) -> int:
-    """«Muéstrame todas»: las fotos de cada producto con fotos, cada uno con su nombre y precio."""
-    with_photos = [p for p in list_products(db, tenant.id) if p.photos][:MAX_PRODUCTS_PER_PHOTO_REPLY]
+    """«Muéstrame todas»: las fotos de cada producto con fotos, cada uno con su nombre y precio.
+    Con `brand` (p. ej. singer): solo esa marca — no mezclar KANSEW/JACK en un pedido Singer."""
+    products = list_products(db, tenant.id)
+    if brand:
+        products = _products_of_brand(products, brand)
+    with_photos = [p for p in products if p.photos][:_max_products_per_photo_reply()]
     sent = sum(
         send_product_photos(
             db,
@@ -906,9 +1319,10 @@ def send_all_product_photos(
         for product in with_photos
     )
     if sent:
+        key_ref = brand_photos_ref(brand) if brand else PHOTOS_ALL
         try:
             get_redis().set(
-                _photos_sent_key(conversation.id, PHOTOS_ALL), str(time.time()), ex=SHORTCUT_RESEND_GUARD_SECONDS
+                _photos_sent_key(conversation.id, key_ref), str(time.time()), ex=SHORTCUT_RESEND_GUARD_SECONDS
             )
         except Exception:
             pass
@@ -951,7 +1365,8 @@ def send_product_photos(
         log.info("Fotos ya enviadas hace poco, no se reenvían conv=%s ref=%s", conversation.id, ref)
         return 0
     sent = 0
-    for index, path in enumerate(product.photos):
+    paths = list(product.photos)[:_max_photos_per_product_send()]
+    for index, path in enumerate(paths):
         try:
             send_image_message(
                 db,

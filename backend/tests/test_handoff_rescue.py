@@ -112,19 +112,19 @@ def test_owner_who_has_not_confirmed_gets_reminded(mock_generate, mock_alert):
 
 @requires_db
 @patch("app.application.conversations.interest_alert_service.send_alert", return_value=True)
-def test_owner_who_already_wrote_is_not_reminded(mock_alert):
+def test_owner_who_already_wrote_from_panel_is_not_reminded(mock_alert):
     from app.application.ai.ai_service import _awaiting_human_since
     from app.infrastructure.persistence.database import SessionLocal
 
     with SessionLocal() as db:
-        tenant, conv, latest = _alerted_chat(db, owner_wrote=True)
+        tenant, conv, latest = _alerted_chat(db, owner_wrote=True, from_panel=True)
         assert _rescue(db, tenant, conv, latest) is True
 
     mock_alert.assert_not_called()
     assert _awaiting_human_since(conv.id) is None
 
 
-def _alerted_chat(db, *, owner_wrote: bool):
+def _alerted_chat(db, *, owner_wrote: bool, from_panel: bool = False):
     """El dueño recibió el aviso de venta hace 2 min y el cliente siguió escribiendo."""
     from app.application.ai.ai_service import _awaiting_key
     from app.infrastructure.cache.redis_client import get_redis
@@ -136,9 +136,18 @@ def _alerted_chat(db, *, owner_wrote: bool):
     _add(db, conv, direction="out", source="bot", body="¿Qué día tienes en mente?", at=alerted_at)
     if owner_wrote:
         _add(db, conv, direction="out", source="agent", body="Hola Juan, soy Jair 👋", at=alerted_at + timedelta(minutes=1))
+        if from_panel:
+            # Solo la app deja el chat en manual (ai_set_by_agent) y cancela el rescate.
+            from app.application.ai.ai_service import clear_awaiting_human
+
+            conv.mode = "manual"
+            conv.ai_active = False
+            conv.ai_set_by_agent = True
+            clear_awaiting_human(conv.id)
     latest = _add(db, conv, direction="in", source="contact", body="Se puede?", at=_now())
     db.commit()
-    get_redis().set(_awaiting_key(conv.id), str(alerted_at.timestamp()), ex=3600)
+    if not (owner_wrote and from_panel):
+        get_redis().set(_awaiting_key(conv.id), str(alerted_at.timestamp()), ex=3600)
     return tenant, conv, latest
 
 
@@ -163,21 +172,41 @@ def test_client_keeps_writing_after_the_alert_and_gets_an_answer(_sleep, mock_ge
 @patch("app.application.ai.ai_service.send_reply_with_shortcut")
 @patch("app.application.ai.ai_service.generate_qualify_reply")
 @patch("app.application.ai.ai_service.time.sleep", return_value=None)
-def test_owner_writes_after_the_alert_so_the_ai_steps_aside(_sleep, mock_generate, mock_send):
+def test_phone_reply_after_alert_does_not_force_manual(_sleep, mock_generate, mock_send):
+    """Mensaje del celular no aparta la IA; el cliente sigue recibiendo respuesta."""
+    from app.infrastructure.persistence.database import SessionLocal
+    from tests.test_sales_stage_and_booking import _run
+
+    mock_generate.return_value = AiGeneratedReply(message="¡Claro que se puede! ¿Para qué red lo quieres?")
+    with SessionLocal() as db:
+        tenant, conv, latest = _alerted_chat(db, owner_wrote=True, from_panel=False)
+        assert _run(db, tenant, conv, latest) is True
+
+    mock_generate.assert_called()
+    mock_send.assert_called_once()
+    assert conv.mode == "auto" and conv.ai_active is True
+    assert conv.ai_set_by_agent is False
+
+
+@requires_db
+@patch("app.application.ai.ai_service.send_reply_with_shortcut")
+@patch("app.application.ai.ai_service.generate_qualify_reply")
+@patch("app.application.ai.ai_service.time.sleep", return_value=None)
+def test_panel_manual_after_alert_keeps_ai_out(_sleep, mock_generate, mock_send):
+    """Si el panel dejó el chat en manual, la IA no responde encima."""
     from app.application.ai.ai_service import _awaiting_human_since
     from app.infrastructure.persistence.database import SessionLocal
     from tests.test_sales_stage_and_booking import _run
 
     with SessionLocal() as db:
-        tenant, conv, latest = _alerted_chat(db, owner_wrote=True)
+        tenant, conv, latest = _alerted_chat(db, owner_wrote=True, from_panel=True)
         assert _run(db, tenant, conv, latest) is True
 
     mock_generate.assert_not_called()
     mock_send.assert_not_called()
     assert conv.mode == "manual" and conv.ai_active is False
-    # Si el dueño se metió y luego no responde, el rescate sigue armado.
-    assert _awaiting_human_since(conv.id) is not None
-
+    assert conv.ai_set_by_agent is True
+    assert _awaiting_human_since(conv.id) is None
 
 @requires_db
 @patch("app.application.conversations.interest_alert_service.send_alert", return_value=True)
@@ -204,13 +233,14 @@ def test_nobody_answers_the_client_so_the_ai_takes_the_chat_back(_sleep, mock_ge
 @requires_db
 @patch("app.application.conversations.interest_alert_service.send_alert", return_value=True)
 @patch("app.application.ai.ai_service.generate_qualify_reply")
-def test_a_person_already_answered_so_the_ai_stays_out(mock_generate, mock_alert):
+def test_panel_already_answered_so_the_ai_stays_out(mock_generate, mock_alert):
     from app.application.ai.ai_service import _awaiting_human_since
     from app.infrastructure.persistence.database import SessionLocal
 
     with SessionLocal() as db:
         tenant, conv, latest, handed_at = _handed_off_chat(db, client_wrote_again=True)
         _add(db, conv, direction="out", source="agent", body="Hola, ya te agendo 🙌", at=_now())
+        conv.ai_set_by_agent = True  # intervención desde la app
         db.commit()
         assert _rescue(db, tenant, conv, latest) is True
 
@@ -271,28 +301,28 @@ def test_owner_decision_in_the_panel_cancels_the_rescue(mock_schedule):
 
 @requires_db
 @patch("app.application.ai.ai_queue_service.schedule_ai_retry")
-def test_client_writing_again_after_phone_takeover_rearms_rescue(mock_schedule):
-    """Celular contestó, se fue, cliente pide fotos: a los 5 min la IA retoma."""
+def test_client_writing_after_panel_manual_does_not_rearm_rescue(mock_schedule):
+    """Panel dejó el chat en manual: aunque el cliente escriba, no rearma rescate."""
     from app.application.ai.ai_queue_service import enqueue_ai_reply_ids
     from app.application.ai.ai_service import _awaiting_human_since, clear_awaiting_human
     from app.infrastructure.persistence.database import SessionLocal
 
     with SessionLocal() as db:
         tenant, conv, latest, _ = _handed_off_chat(db, client_wrote_again=True)
-        conv.ai_set_by_agent = False
+        conv.ai_set_by_agent = True
         clear_awaiting_human(conv.id)
         db.commit()
         assert enqueue_ai_reply_ids(tenant.id, conv.id, latest.id, db=db) is False
-        assert _awaiting_human_since(conv.id) is not None
+        assert _awaiting_human_since(conv.id) is None
 
-    assert mock_schedule.call_args.kwargs["kind"] == "rescue"
+    mock_schedule.assert_not_called()
 
 
 @requires_db
 @patch("app.application.ai.ai_queue_service.schedule_ai_retry")
-def test_owner_takeover_schedules_rescue_so_client_is_not_left_hanging(mock_schedule):
-    """Si el celular se mete al chat y luego nadie responde, la IA retoma a los 5 min."""
-    from app.application.ai.ai_service import _awaiting_human_since, _owner_took_over
+def test_phone_outbound_does_not_force_manual(mock_schedule):
+    """Escribir desde el celular ya no pasa el chat a manual; solo la app lo hace."""
+    from app.application.ai.ai_service import _owner_took_over, pause_ai_on_phone_outbound
     from app.infrastructure.persistence.database import SessionLocal
     from tests.test_sales_stage_and_booking import _seed
 
@@ -308,18 +338,20 @@ def test_owner_takeover_schedules_rescue_so_client_is_not_left_hanging(mock_sche
             at=bot_at + timedelta(seconds=30),
         )
         db.commit()
-        assert _owner_took_over(db, tenant=tenant, conversation=conv) is True
-        assert conv.ai_active is False and conv.mode == "manual"
-        assert _awaiting_human_since(conv.id) is not None
+        assert pause_ai_on_phone_outbound(
+            db, tenant=tenant, conversation=conv, body="Listo, yo te atiendo desde acá"
+        ) is False
+        assert _owner_took_over(db, tenant=tenant, conversation=conv) is False
+        assert conv.ai_active is True and conv.mode == "auto"
+        assert conv.ai_set_by_agent is False
         db.commit()
 
-    assert mock_schedule.call_args.kwargs["kind"] == "rescue"
-    assert mock_schedule.call_args.kwargs["delay_seconds"] == 300
+    mock_schedule.assert_not_called()
 
 
 @requires_db
 def test_short_phone_echo_does_not_count_as_owner_takeover():
-    """Un «H» del celular justo después de la IA no aparta el chat."""
+    """Un «H» del celular no aparta el chat (el celular ya no fuerza manual)."""
     from app.application.ai.ai_service import _owner_took_over
     from app.infrastructure.persistence.database import SessionLocal
     from tests.test_sales_stage_and_booking import _seed
@@ -363,23 +395,23 @@ def test_whatsapp_business_auto_greeting_does_not_take_over_from_ai():
 @patch("app.application.ai.ai_service.send_reply_with_shortcut")
 @patch("app.application.ai.ai_service.generate_qualify_reply")
 @patch("app.application.ai.ai_service.time.sleep", return_value=None)
-def test_rescue_after_owner_phone_reply_does_not_loop_back_to_manual(
+def test_rescue_can_reactivate_after_phone_reply_without_panel_manual(
     _sleep, mock_generate, mock_send, _alert
 ):
-    """El celular mandó el recibo y se fue: al rescatar, ese mensaje viejo no puede volver a apagar la IA."""
-    from app.application.ai.ai_service import _awaiting_human_since, _owner_took_over
+    """Mensaje solo del celular no deja el chat en manual: el rescate puede retomar la IA."""
+    from app.application.ai.ai_service import _awaiting_human_since, _awaiting_key, _owner_took_over
+    from app.infrastructure.cache.redis_client import get_redis
     from app.infrastructure.persistence.database import SessionLocal
     from tests.test_sales_stage_and_booking import _seed
 
-    mock_generate.return_value = AiGeneratedReply(
-        message="Claro, la dirección es Carrera 50. ¿Algo más?", stage="cierre"
-    )
-    mock_send.return_value = True
+    mock_generate.return_value = AiGeneratedReply(message="Claro, la dirección es Calle 1 # 2-3")
+    mock_send.return_value = None
 
     with SessionLocal() as db:
         tenant, conv, msg = _seed(db, body="¿Me pasas la dirección?")
-        conv.ai_active = True
-        conv.mode = "auto"
+        conv.ai_active = False
+        conv.mode = "manual"
+        conv.ai_set_by_agent = False
         bot_at = _now() - timedelta(minutes=20)
         _add(db, conv, direction="out", source="bot", body="¡Claro! Te confirmo en un momento", at=bot_at)
         _add(
@@ -392,13 +424,12 @@ def test_rescue_after_owner_phone_reply_does_not_loop_back_to_manual(
             at=bot_at + timedelta(minutes=5),
         )
         db.commit()
-        assert _owner_took_over(db, tenant=tenant, conversation=conv) is True
+        assert _owner_took_over(db, tenant=tenant, conversation=conv) is False
+        get_redis().set(_awaiting_key(conv.id), str(bot_at.timestamp()), ex=3600)
         db.commit()
 
         assert _rescue(db, tenant, conv, pending) is True
+        db.refresh(conv)
         assert conv.ai_active is True and conv.mode == "auto"
-        # El mensaje viejo del celular ya no la aparta; si quedó en awaiting es por el
-        # cierre («el negocio te confirma»), no por otro takeover.
-        assert mock_send.called
-        assert _owner_took_over(db, tenant=tenant, conversation=conv) is False
+        assert _awaiting_human_since(conv.id) is None
 

@@ -46,14 +46,19 @@ def test_readiness_lists_what_is_missing():
 
 
 def test_prices_come_from_the_inventory():
-    # Un rango en el formulario no alcanza para cotizar: los precios salen del inventario.
+    # Sin inventario: falta precios (hay que cargar productos).
     assert _missing(COMPLETE, []) == ["prices"]
-    assert _missing({**COMPLETE, "products_services": "", "price_range": ""}) == []
+    assert _missing({**COMPLETE, "products_services": "", "price_range": ""}, []) == ["prices"]
 
+    # Con inventario, productos sin precio NO bloquean prender la IA.
     botas = SimpleNamespace(name="Botas negras", price_cop=None)
     readiness = readiness_from(COMPLETE, [TENIS, botas])
-    assert readiness["ready"] is False
-    assert _item(readiness, "prices")["hint"].startswith("Sin precio: Botas negras.")
+    assert readiness["ready"] is True
+    assert _item(readiness, "prices")["done"] is True
+
+    only_unpriced = readiness_from(COMPLETE, [botas])
+    assert only_unpriced["ready"] is True
+    assert _item(only_unpriced, "prices")["done"] is True
 
     # Con el catálogo ya subido, se ofrece importarlo en vez de teclear todo.
     imported = _item(readiness_from(COMPLETE, [], has_catalog=True), "prices")
@@ -77,11 +82,11 @@ def test_booking_business_does_not_need_inventory_or_delivery():
     assert _missing_keys_of(no_prices) == ["prices"]
     assert "Corte $25.000" in _item(no_prices, "prices")["hint"]
 
-    # Agenda y además vende productos: el inventario y los envíos vuelven a contar.
+    # Agenda y además vende productos sin precio: no bloquea precios; sí pide envíos.
     cera = SimpleNamespace(name="Cera para cabello", price_cop=None)
     mixed = readiness_from(barber, [cera], booking=True)
-    assert _missing_keys_of(mixed) == ["prices", "delivery"]
-    assert _item(mixed, "prices")["hint"].startswith("Sin precio: Cera para cabello.")
+    assert _missing_keys_of(mixed) == ["delivery"]
+    assert _item(mixed, "prices")["done"] is True
 
 
 def _missing_keys_of(readiness: dict) -> list[str]:
@@ -95,6 +100,17 @@ def test_inventory_price_wins_over_the_catalog():
     block = products_prompt_block([product], selling=True)
     assert "Tenis blancos | $150.000" in block
     assert "cotiza SIEMPRE con el precio de esta lista" in block
+    assert "SIN PRECIO" in block
+
+
+def test_unpriced_products_are_marked_not_for_sale_in_prompt():
+    from app.application.products.product_service import products_prompt_block
+
+    priced = SimpleNamespace(id=uuid.uuid4(), name="Tenis", price_cop=100000, stock=None, details=None, photos=[])
+    free = SimpleNamespace(id=uuid.uuid4(), name="Botas", price_cop=None, stock=None, details=None, photos=[])
+    block = products_prompt_block([free, priced], selling=True)
+    assert "SIN PRECIO — no cotizar" in block
+    assert block.index("Tenis") < block.index("Botas")
 
 
 def test_missing_info_is_read_from_the_reply():
@@ -106,7 +122,8 @@ def test_missing_info_is_read_from_the_reply():
 
 
 @requires_db
-def test_ai_cannot_be_turned_on_half_configured(client: TestClient):
+def test_ai_can_be_toggled_even_if_half_configured(client: TestClient):
+    """Apagar y prender la IA global no debe quedar bloqueado por el checklist."""
     auth = _register(client)
     headers = {"Authorization": f"Bearer {auth['access_token']}"}
 
@@ -115,13 +132,14 @@ def test_ai_cannot_be_turned_on_half_configured(client: TestClient):
 
     assert client.patch("/api/v1/tenants/me", json={"ai_global_enabled": False}, headers=headers).status_code == 200
     r = client.patch("/api/v1/tenants/me", json={"ai_global_enabled": True}, headers=headers)
-    assert r.status_code == 409
-    assert "envíos o entregas" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["ai_global_enabled"] is True
 
+    assert client.patch("/api/v1/tenants/me", json={"ai_global_enabled": False}, headers=headers).status_code == 200
     r = client.put("/api/v1/outbound/business-profile", json=COMPLETE, headers=headers)
     assert r.status_code == 200
     assert [i["key"] for i in r.json()["readiness"]["items"] if not i["done"]] == ["prices"]
-    assert client.patch("/api/v1/tenants/me", json={"ai_global_enabled": True}, headers=headers).status_code == 409
+    # Se puede prender aunque falte inventario: el checklist orienta, no atrapa.
+    assert client.patch("/api/v1/tenants/me", json={"ai_global_enabled": True}, headers=headers).status_code == 200
 
     r = client.post("/api/v1/products", json={"name": "Tenis blancos", "price_cop": 150000}, headers=headers)
     assert r.status_code == 201

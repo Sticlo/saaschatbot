@@ -28,6 +28,15 @@ class WhatsAppSession(Base):
     instance_name: Mapped[str] = mapped_column(
         String(80), unique=True, nullable=False, index=True
     )
+    # evolution | waha | meta (Cloud API oficial)
+    provider: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="evolution", server_default="evolution"
+    )
+    meta_phone_number_id: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    meta_waba_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    meta_access_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     phone_number: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=WhatsAppStatus.DISCONNECTED.value

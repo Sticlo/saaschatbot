@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.application.outbound.tenant_asset_service import save_product_photo
 from app.domain.entities import Product
 
-MAX_PRODUCTS = 2000
+MAX_PRODUCTS = 3000
 MAX_PHOTOS = 4
 _PROMPT_MAX_CHARS = 7000
 # Con catálogos grandes van primero los productos que el cliente nombró en la conversación.
@@ -248,16 +248,51 @@ def _word_variants(word: str) -> set[str]:
     return variants
 
 
+def _price_hints(query: str) -> set[int]:
+    """Montos del mensaje del cliente: «vale 530», «$530.000», «530 mil» → pesos COP."""
+    text = query or ""
+    hints: set[int] = set()
+    # $1.500.000 / 530.000 / 1500000
+    for match in re.finditer(r"\$?\s*(\d{1,3}(?:\.\d{3})+|\d{5,9})\b", text):
+        digits = re.sub(r"\D", "", match.group(1))
+        if digits:
+            hints.add(int(digits))
+    lower = text.lower()
+    # «530», «530 mil», «cual vale 530»
+    for match in re.finditer(r"\b(\d{2,4})\b", lower):
+        n = int(match.group(1))
+        if n < 50:
+            continue
+        hints.add(n)
+        # En Colombia a menudo dicen «530» por $530.000
+        if n < 20_000:
+            hints.add(n * 1000)
+        tail = lower[match.end() : match.end() + 5]
+        if tail.startswith(" mil") or tail.startswith("mil"):
+            hints.add(n * 1000)
+    return hints
+
+
 def rank_products(products: list[Product], query: str) -> list[Product]:
-    """Los productos que coinciden con lo que escribió el cliente primero, el resto en su orden."""
+    """Los productos que coinciden con lo que escribió el cliente primero, el resto en su orden.
+    También prioriza por precio («cuál vale 530» → la de $530.000)."""
     wanted = set().union(*(_word_variants(w) for w in _query_words(query))) if query else set()
-    if not wanted:
+    # No indexar dígitos sueltos como palabras de nombre (van por _price_hints).
+    wanted = {w for w in wanted if not w.isdigit()}
+    price_hints = _price_hints(query) if query else set()
+    if not wanted and not price_hints:
         return list(products)
     scored = []
     for index, product in enumerate(products):
         name_words = set().union(*(_word_variants(w) for w in _name_key(product.name).split())) if product.name else set()
         detail_words = set(_name_key(product.details or "").split())
         score = 3 * len(wanted & name_words) + len(wanted & detail_words)
+        price = product.price_cop
+        if price is not None and price_hints:
+            if price in price_hints:
+                score += 80  # «cuál vale 530» → Fileteadora … $530.000
+            elif any(h >= 10_000 and abs(price - h) <= 5_000 for h in price_hints):
+                score += 25
         scored.append((score, index, product))
     hits = [p for score, _, p in sorted(scored, key=lambda s: (-s[0], s[1])) if score > 0][:_RELEVANT_MAX]
     hit_ids = {p.id for p in hits}
@@ -265,7 +300,10 @@ def rank_products(products: list[Product], query: str) -> list[Product]:
 
 
 def _product_line(product: Product) -> str:
-    price = format_cop(product.price_cop) if product.price_cop is not None else "precio por confirmar"
+    if product.price_cop:
+        price = format_cop(product.price_cop)
+    else:
+        price = "SIN PRECIO — no cotizar / no ofrecer"
     line = f"- ref={product_ref(product)} | {product.name} | {price} | {_availability(product)}"
     if product.details:
         line += f" | {product.details}"
@@ -277,9 +315,12 @@ def _product_line(product: Product) -> str:
 def products_prompt_block(products: list[Product], *, selling: bool, query: str = "") -> str:
     if not products:
         return ""
+    ranked = rank_products(products, query)
+    # Prioriza lo que sí se puede cotizar; sin precio al final (o solo si el cliente lo nombró).
+    ranked = sorted(ranked, key=lambda p: (0 if p.price_cop else 1))
     lines: list[str] = []
     used = 0
-    for product in rank_products(products, query):
+    for product in ranked:
         line = _product_line(product)
         used += len(line)
         if used > _PROMPT_MAX_CHARS:
@@ -289,7 +330,13 @@ def products_prompt_block(products: list[Product], *, selling: bool, query: str 
     rules = [
         "- Precios: cotiza SIEMPRE con el precio de esta lista. Si el catálogo, la carta o los rangos de precios "
         "dicen otra cosa, manda esta lista (el catálogo puede estar desactualizado).",
+        "- SIN PRECIO: no ofrezcas ni cotices esos productos. Si el cliente pregunta por uno sin precio, "
+        "ofrece 1–2 alternativas de la lista que SÍ tengan precio (mismo uso/marca si puedes). "
+        "No digas «te confirmo con el equipo».",
         "- Esta lista está al día: no necesitas confirmar con nadie si hay.",
+        "- Si preguntan «cuál vale X», «la de 530», «esa de $530.000» o similar: busca en ESTA lista el "
+        "producto con ese precio (o el más cercano) y nómbralo YA con marca, referencia y precio. "
+        "PROHIBIDO responder solo «es el precio de partida» o «le paso el modelo» sin decir cuál es.",
         "- Ofrece y vende solo lo disponible. Si algo está AGOTADO, dilo y ofrece lo más parecido de la lista.",
         "- Si piden más unidades de las que quedan, ofrece las que hay.",
         "- El total es precio × cantidad (más el envío, si el negocio lo cobra y sabes cuánto es).",
@@ -306,8 +353,10 @@ def products_prompt_block(products: list[Product], *, selling: bool, query: str 
             "- Fotos: si piden fotos o ver un producto marcado con 📷, pon su ref en photo_ref y escribe algo breve "
             "(«¡Claro! Mira 👇»): las fotos salen aparte con el nombre y el precio. Si piden «fotos» sin decir de "
             "cuál, son del producto del que vienen hablando; si no hablaban de ninguno, pregunta de cuál. "
-            "Si pide ver todas las fotos o todas las opciones, pon photo_ref \"todas\" y salen las de cada "
-            "producto con 📷. Si ya las enviaste en este chat, no las repitas salvo que las pidan de nuevo."
+            "Si pide ver todas las fotos o todas las opciones SIN nombrar marca, pon photo_ref \"todas\". "
+            "Si pide catálogo/fotos de UNA marca (Singer, KANSEW, JACK…), NUNCA uses \"todas\": "
+            "manda solo productos de ESA marca (photo_ref de un modelo suyo con 📷, o varios de esa marca). "
+            "PROHIBIDO adjuntar otra marca. Si ya las enviaste en este chat, no las repitas salvo que las pidan de nuevo."
         )
     rules.append(
         "- Si piden fotos de algo sin 📷 y ningún atajo las tiene, no prometas enviarlas: descríbelo con lo que "

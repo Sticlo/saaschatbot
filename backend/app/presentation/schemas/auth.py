@@ -94,6 +94,7 @@ class UserResponse(BaseModel):
     email: EmailStr
     full_name: str
     role: str
+    color: Optional[str] = None
     is_active: bool
     last_login_at: Optional[datetime]
     created_at: datetime
@@ -114,6 +115,8 @@ class TenantResponse(BaseModel):
     disclaimer_accepted_at: Optional[datetime]
     is_active: bool
     created_at: datetime
+    # Opt-in (Costuras): varias asesoras + chip «de quién es el chat».
+    chat_assignees_enabled: bool = False
 
 
 class TenantProfileUpdate(BaseModel):
@@ -162,6 +165,7 @@ class InviteUserRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=255)
     password: str = Field(min_length=8, max_length=128)
     role: str = Field(default="agent", pattern="^(agent|viewer)$")
+    color: Optional[str] = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
 
 
 class UpdateUserRoleRequest(BaseModel):
