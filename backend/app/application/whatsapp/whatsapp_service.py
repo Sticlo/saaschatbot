@@ -973,6 +973,13 @@ def refresh_session_status(
     *,
     snapshot: Optional[GatewaySnapshot] = None,
 ) -> SessionRefreshResult:
+    from app.application.whatsapp.meta_cloud_service import is_meta_session
+
+    # Meta Cloud API no vive en el gateway de Evolution: consultarlo marcaría el número como caído por error.
+    # Su estado lo lleva el webhook de Meta y el envío de mensajes.
+    if is_meta_session(session):
+        return SessionRefreshResult(session=session)
+
     previous_status = session.status
     phone_before = session.phone_number
     bound_before = session.bound_owner_jid
