@@ -131,6 +131,10 @@ def chat_text(
             contents.append({"role": gemini_role, "parts": [{"text": text}]})
     if not contents or contents[0]["role"] != "user":
         contents.insert(0, {"role": "user", "parts": [{"text": "(inicio de la conversación)"}]})
+    # Gemini rechaza la petición si el último turno es del modelo, por ejemplo tras el saludo
+    # automático o cuando la instrucción final iba en un mensaje de sistema.
+    if contents[-1]["role"] == "model":
+        contents.append({"role": "user", "parts": [{"text": "Continúa y responde el último mensaje del cliente."}]})
 
     payload: dict = {
         "contents": contents,

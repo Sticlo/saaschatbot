@@ -5,14 +5,20 @@ from app.domain.entities.ai_reply_event import AiReplyEvent
 from app.domain.entities.appointment import Appointment
 from app.domain.entities.audit_log import AuditLog
 from app.domain.entities.conversation import Conversation, Message
+from app.domain.entities.credits import CreditTransaction, PaymentOrder
 from app.domain.entities.enums import (
+    BillingCycle,
     CampaignStatus,
     ConversationMode,
     ConversationStatus,
+    CreditTransactionType,
     LeadStatus,
     MessageDirection,
     MessageSource,
     MessageStatus,
+    PaymentOrderConcept,
+    PaymentOrderStatus,
+    PlanStatus,
     SendQueueStatus,
     SubscriptionStatus,
     TenantPlan,
@@ -39,9 +45,16 @@ __all__ = [
     "Appointment",
     "AuditLog",
     "BaitTemplate",
+    "BillingCycle",
     "Campaign",
+    "CreditTransaction",
+    "CreditTransactionType",
     "Exclusion",
     "Lead",
+    "PaymentOrder",
+    "PaymentOrderConcept",
+    "PaymentOrderStatus",
+    "PlanStatus",
     "SendQueueItem",
     "Conversation",
     "CampaignStatus",

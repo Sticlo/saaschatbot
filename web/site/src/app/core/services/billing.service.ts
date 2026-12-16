@@ -8,8 +8,11 @@ import {
   BusinessResults,
   CheckoutSession,
   CheckoutStatus,
+  CreditSummary,
   PaymentMethodRequest,
   PaymentMethodResult,
+  PaymentOrderSession,
+  PaymentOrderStatus,
   SubscriptionSummary,
   WompiTerms,
 } from '../models/billing.model';
@@ -105,6 +108,43 @@ export class BillingService {
   resumeSubscription(): Observable<void> {
     return this.http
       .post<void>(`${this.apiBase}/api/v1/billing/subscription/resume`, {}, { withCredentials: true })
+      .pipe(timeout(API_TIMEOUT_MS));
+  }
+
+  getCredits(limit = 30): Observable<CreditSummary | null> {
+    return this.http
+      .get<CreditSummary>(`${this.apiBase}/api/v1/billing/credits`, {
+        params: { limit: String(limit) },
+        withCredentials: true,
+      })
+      .pipe(timeout(API_TIMEOUT_MS), catchError(() => of(null)));
+  }
+
+  createOrder(concept: string): Observable<PaymentOrderSession> {
+    return this.http
+      .post<PaymentOrderSession>(
+        `${this.apiBase}/api/v1/billing/orders`,
+        { concept },
+        { withCredentials: true },
+      )
+      .pipe(timeout(API_TIMEOUT_MS));
+  }
+
+  getOrderStatus(reference: string): Observable<PaymentOrderStatus> {
+    return this.http
+      .get<PaymentOrderStatus>(`${this.apiBase}/api/v1/billing/orders/${reference}`, {
+        withCredentials: true,
+      })
+      .pipe(timeout(API_TIMEOUT_MS));
+  }
+
+  syncOrder(reference: string, transactionId: string): Observable<PaymentOrderStatus> {
+    return this.http
+      .post<PaymentOrderStatus>(
+        `${this.apiBase}/api/v1/billing/orders/${reference}/sync`,
+        { transaction_id: transactionId },
+        { withCredentials: true },
+      )
       .pipe(timeout(API_TIMEOUT_MS));
   }
 }

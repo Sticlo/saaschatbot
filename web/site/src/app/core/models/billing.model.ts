@@ -103,3 +103,64 @@ export interface UserMe {
   role: string;
   tenant_id: string;
 }
+
+export interface CreditTransactionItem {
+  id: string;
+  type: 'monthly_reset' | 'topup_purchase' | 'ai_usage' | 'manual_adjustment' | string;
+  amount: number;
+  balance_after: number | null;
+  description: string;
+  created_at: string;
+}
+
+export interface TopupPackageItem {
+  concept: 'topup_10k' | 'topup_20k' | 'topup_50k' | string;
+  label: string;
+  amount_cop: number;
+  credits_to_add: number;
+  badge?: string | null;
+}
+
+export interface CreditSummary {
+  plan_status: string;
+  billing_cycle: 'monthly' | 'quarterly' | 'annual' | string;
+  current_period_end: string | null;
+  credits_reset_at: string | null;
+  plan_credits: number;
+  plan_credits_limit: number;
+  topup_credits: number;
+  total_credits: number;
+  alert_80_sent: boolean;
+  enforce_credits: boolean;
+  low_balance: boolean;
+  exhausted: boolean;
+  usage_last_30d: number;
+  packages: TopupPackageItem[];
+  transactions: CreditTransactionItem[];
+}
+
+export interface PaymentOrderSession {
+  reference: string;
+  concept: string;
+  label: string;
+  amount_cop: number;
+  amount_in_cents: number;
+  credits_to_add: number;
+  currency: string;
+  public_key: string;
+  integrity_signature: string;
+  redirect_url: string;
+  customer_email: string;
+  customer_name: string;
+}
+
+export interface PaymentOrderStatus {
+  reference: string;
+  concept: string;
+  amount_cop: number;
+  credits_to_add: number;
+  status: string;
+  gateway_tx_id: string | null;
+  paid_at: string | null;
+  failure_reason?: string | null;
+}

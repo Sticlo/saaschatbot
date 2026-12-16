@@ -96,3 +96,37 @@ class SendQueueStatus(str, enum.Enum):
     SENT = "sent"
     SKIPPED = "skipped"
     FAILED = "failed"
+
+
+class PlanStatus(str, enum.Enum):
+    ACTIVE = "active"
+    PAST_DUE = "past_due"
+    PAUSED = "paused"
+
+
+class BillingCycle(str, enum.Enum):
+    MONTHLY = "monthly"
+    QUARTERLY = "quarterly"
+    ANNUAL = "annual"
+
+
+class CreditTransactionType(str, enum.Enum):
+    MONTHLY_RESET = "monthly_reset"
+    TOPUP_PURCHASE = "topup_purchase"
+    AI_USAGE = "ai_usage"
+    MANUAL_ADJUSTMENT = "manual_adjustment"
+
+
+class PaymentOrderConcept(str, enum.Enum):
+    SUBSCRIPTION_MONTHLY = "subscription_monthly"
+    SUBSCRIPTION_QUARTERLY = "subscription_quarterly"
+    SUBSCRIPTION_ANNUAL = "subscription_annual"
+    TOPUP_10K = "topup_10k"
+    TOPUP_20K = "topup_20k"
+    TOPUP_50K = "topup_50k"
+
+
+class PaymentOrderStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    DECLINED = "declined"

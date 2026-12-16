@@ -73,3 +73,68 @@ class PaymentMethodResponse(BaseModel):
 class CancelSubscriptionRequest(BaseModel):
     reason: str = Field(min_length=2, max_length=40)
     feedback: str = Field(default="", max_length=500)
+
+
+class CreditTransactionItem(BaseModel):
+    id: str
+    type: str
+    amount: int
+    balance_after: Optional[int] = None
+    description: str
+    created_at: datetime
+
+
+class TopupPackageItem(BaseModel):
+    concept: str
+    label: str
+    amount_cop: int
+    credits_to_add: int
+    badge: Optional[str] = None
+
+
+class CreditSummaryResponse(BaseModel):
+    plan_status: str
+    billing_cycle: str
+    current_period_end: Optional[datetime] = None
+    credits_reset_at: Optional[datetime] = None
+    plan_credits: int
+    plan_credits_limit: int
+    topup_credits: int
+    total_credits: int
+    alert_80_sent: bool
+    enforce_credits: bool
+    low_balance: bool
+    exhausted: bool
+    usage_last_30d: int
+    packages: list[TopupPackageItem] = Field(default_factory=list)
+    transactions: list[CreditTransactionItem] = Field(default_factory=list)
+
+
+class PaymentOrderCreateRequest(BaseModel):
+    concept: str = Field(min_length=3, max_length=40)
+
+
+class PaymentOrderCreateResponse(BaseModel):
+    reference: str
+    concept: str
+    label: str
+    amount_cop: int
+    amount_in_cents: int
+    credits_to_add: int
+    currency: str
+    public_key: str
+    integrity_signature: str
+    redirect_url: str
+    customer_email: str
+    customer_name: str
+
+
+class PaymentOrderStatusResponse(BaseModel):
+    reference: str
+    concept: str
+    amount_cop: int
+    credits_to_add: int
+    status: str
+    gateway_tx_id: Optional[str] = None
+    paid_at: Optional[datetime] = None
+    failure_reason: Optional[str] = None

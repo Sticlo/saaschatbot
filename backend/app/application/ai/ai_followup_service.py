@@ -242,8 +242,11 @@ def generate_followup(tenant: Tenant, conversation: Conversation, history: list[
 
 
 def send_followup(db: Session, tenant: Tenant, conversation: Conversation, now: datetime) -> bool:
+    from app.application.billing.credit_service import TEXT_CREDIT_COST, can_process_ai, deduct_credits
     from app.application.whatsapp.whatsapp_service import send_text_message
 
+    if not can_process_ai(db, tenant).allowed:
+        return False
     if not get_redis().set(f"ai:followup:{conversation.id}", "1", nx=True, ex=LOCK_TTL_SECONDS):
         return False
     history = (
@@ -266,7 +269,13 @@ def send_followup(db: Session, tenant: Tenant, conversation: Conversation, now: 
         text=text,
         source=MessageSource.BOT.value,
     )
-    db.commit()
+    deduct_credits(
+        db,
+        tenant_id=tenant.id,
+        amount=TEXT_CREDIT_COST,
+        description="Seguimiento IA DeepSeek",
+        commit=True,
+    )
     try:
         _count_sent(tenant.id, now)
     except Exception:

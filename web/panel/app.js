@@ -926,9 +926,17 @@
   }
 
   let pullInFlight = false;
+  let lastPullAt = 0;
+  // Con el websocket abierto los mensajes llegan solos: el pull es solo un repaso, no cada 4 s.
+  const PULL_LIVE_MIN_GAP_MS = 15000;
 
   async function pullActiveChat() {
     if (!state.activeId || state.wa.status !== "connected" || pullInFlight) return;
+    // Pestaña en segundo plano: no gastamos servidor; al volver se pone al día.
+    if (document.hidden) return;
+    const wsLive = state.ws && state.ws.readyState === WebSocket.OPEN;
+    if (wsLive && Date.now() - lastPullAt < PULL_LIVE_MIN_GAP_MS) return;
+    lastPullAt = Date.now();
     const chatId = state.activeId;
     pullInFlight = true;
     try {
@@ -1017,7 +1025,7 @@
       pullActiveChat();
     }, 4000);
     convPollTimer = setInterval(async () => {
-      if (!state.user || state.wa.status !== "connected") return;
+      if (!state.user || state.wa.status !== "connected" || document.hidden) return;
       // Con el websocket abierto los cambios llegan solos: la lista completa es solo un repaso.
       const live = state.ws && state.ws.readyState === WebSocket.OPEN;
       if (live && Date.now() - (state.convFetchedAt || 0) < CONV_FULL_REFRESH_LIVE_MS) return;
@@ -1031,7 +1039,9 @@
         /* ignore */
       }
     }, 8000);
-    syncHealthTimer = setInterval(refreshSyncHealth, 20000);
+    syncHealthTimer = setInterval(() => {
+      if (!document.hidden) refreshSyncHealth();
+    }, 60000);
   }
 
   function stopWaPoll() {
@@ -1060,7 +1070,9 @@
 
   function startWaHeartbeat() {
     stopWaHeartbeat();
-    waHeartbeatTimer = setInterval(refreshWaStatus, 15000);
+    waHeartbeatTimer = setInterval(() => {
+      if (!document.hidden) refreshWaStatus();
+    }, 30000);
   }
 
   function startWaPoll() {
@@ -1159,6 +1171,7 @@
       prevPhone !== nextPhone;
     state.wa = {
       status,
+      provider: wa.provider ?? state.wa.provider ?? null,
       qr_base64: wa.qr_base64 ?? null,
       pairing_code: wa.pairing_code ?? null,
       link_error: wa.link_error ?? null,
@@ -1295,6 +1308,7 @@
     $("wa-unlink-ready-btn")?.classList.toggle("hidden", !connected || !state.canManageGlobal);
     $("wa-reset-chats-btn")?.classList.toggle("hidden", !connected || !state.canConnectWa);
     updateMetaSetupUI(needsConnect && canLink);
+    updateMetaTemplateUI();
     const cwLink = $("wa-chatwoot-link");
     if (cwLink) {
       const showCw = connected && !!state.wa.chatwoot_inbox_url;
@@ -1306,6 +1320,42 @@
   function planAllowsOfficialWhatsapp() {
     const features = state.subscription?.plan?.features;
     return !!(features && features.official_whatsapp_api);
+  }
+
+  // Plantillas de Meta: el dueño crea una plantilla desde el panel (permiso whatsapp_business_management).
+  function updateMetaTemplateUI() {
+    const show = state.wa.status === "connected" && state.wa.provider === "meta" && !!state.canConnectWa;
+    $("wa-meta-template-btn")?.classList.toggle("hidden", !show);
+  }
+
+  async function submitMetaTemplate(e) {
+    e.preventDefault();
+    const err = $("mt-error");
+    const result = $("mt-result");
+    const submit = $("mt-submit");
+    const body = {
+      name: ($("mt-name")?.value || "").trim(),
+      category: $("mt-category")?.value || "UTILITY",
+      language: $("mt-language")?.value || "es",
+      body_text: ($("mt-body")?.value || "").trim(),
+    };
+    if (err) err.classList.add("hidden");
+    if (result) result.textContent = "";
+    if (submit) submit.disabled = true;
+    try {
+      const tpl = await api("/whatsapp/meta/templates", { method: "POST", body: JSON.stringify(body) }, 60000);
+      if (result) {
+        result.textContent = `Plantilla enviada a Meta · ${tpl.name} · id ${tpl.id} · estado ${tpl.status}`;
+      }
+      toast("Plantilla enviada a Meta para revisión");
+    } catch (ex) {
+      if (err) {
+        err.textContent = ex?.message || "No se pudo crear la plantilla";
+        err.classList.remove("hidden");
+      }
+    } finally {
+      if (submit) submit.disabled = false;
+    }
   }
 
   function updateMetaSetupUI(showSlot) {
@@ -1335,7 +1385,7 @@
         access_token: token,
       };
       if (waba) body.waba_id = waba;
-      const wa = await api("/whatsapp/meta/connect", { method: "POST", body }, 60000);
+      const wa = await api("/whatsapp/meta/connect", { method: "POST", body: JSON.stringify(body) }, 60000);
       state.wa = { ...state.wa, ...wa };
       if ($("wa-meta-token")) $("wa-meta-token").value = "";
       if (err) err.classList.add("hidden");
@@ -2040,6 +2090,16 @@
         title: "La IA tiene una falla de nuestro lado",
         short: "Falla nuestra, no tuya: ya la revisamos.",
         text: "No es nada de tu configuración: ya lo estamos revisando. Mientras tanto, responde tú desde aquí.",
+      };
+    }
+    if (ai?.credits?.exhausted) {
+      return {
+        tone: "warn",
+        icon: STRIP_ICONS.warn,
+        title: "IA en pausa segura: te quedaste sin respuestas",
+        short: "Sin respuestas IA: panel humano activo.",
+        text: "Tus asesores pueden responder normalmente desde el panel. Recarga un paquete para reactivar la IA al instante.",
+        action: { label: "Recargar respuestas", run: () => { location.href = siteUrl("/mi-plan#recargas"); } },
       };
     }
     if (ai && !ai.daily_replies_unlimited && ai.daily_replies_remaining === 0) {
@@ -7850,6 +7910,11 @@
     e.preventDefault();
     connectWhatsApp(preferredWaMode() === "code" ? "qr" : "code");
   });
+  $("wa-meta-template-btn")?.addEventListener("click", () => {
+    $("meta-template-dialog")?.showModal();
+  });
+  $("mt-cancel")?.addEventListener("click", () => $("meta-template-dialog")?.close());
+  $("meta-template-form")?.addEventListener("submit", submitMetaTemplate);
   $("wa-meta-connect-btn")?.addEventListener("click", (e) => {
     e.preventDefault();
     connectMetaOfficial();
@@ -9217,6 +9282,9 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && state.user) {
       refreshWaStatus();
+      // Al volver a la pestaña se pone al día el chat abierto (en segundo plano no se consultaba).
+      lastPullAt = 0;
+      pullActiveChat();
     }
   });
 

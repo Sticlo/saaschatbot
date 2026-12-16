@@ -1,8 +1,8 @@
 <app-shell>
   <section class="container my-plan">
     <header class="my-plan-head">
-      <h1>Mi plan</h1>
-      <p class="muted">Tu suscripción, tu medio de pago y la cancelación, todo en un solo lugar.</p>
+      <h1>Consumo y Facturación</h1>
+      <p class="muted">Tu saldo de respuestas IA, tus recargas prepago y tu suscripción, todo en un solo lugar.</p>
     </header>
 
     @if (success) {
@@ -296,6 +296,137 @@
           </form>
         }
       </article>
+
+      @if (credits) {
+        <article class="card plan-card credits-card" id="consumo">
+          <div class="plan-card-top">
+            <div>
+              <h2>Consumo de respuestas IA</h2>
+              <p class="muted">Primero se consumen las respuestas incluidas de tu mes; tus recargas nunca vencen.</p>
+            </div>
+            @if (credits.exhausted) {
+              <span class="badge badge-warn">IA en pausa segura</span>
+            } @else if (credits.low_balance) {
+              <span class="badge badge-warn">Saldo bajo</span>
+            } @else {
+              <span class="badge badge-ok">{{ formatNum(credits.total_credits) }} disponibles</span>
+            }
+          </div>
+
+          @if (credits.exhausted) {
+            <p class="notice notice-warn">
+              Llegaste a 0 respuestas de IA. Tu asistente entró en pausa segura, pero tus asesores pueden seguir
+              respondiendo manualmente desde el panel. Recarga un paquete abajo para reactivar la IA al instante.
+            </p>
+          } @else if (credits.low_balance) {
+            <p class="notice notice-info">
+              Has consumido más del 80% de tu bolsa mensual. Recarga un paquete prepago para operar sin interrupciones.
+            </p>
+          }
+
+          <div class="credits-grid">
+            <div class="credit-box">
+              <div class="credit-box-head">
+                <span class="credit-label">Bolsa mensual del plan</span>
+                <strong>{{ formatNum(credits.plan_credits) }} / {{ formatNum(credits.plan_credits_limit) }} restantes</strong>
+              </div>
+              <div class="progress-track" role="progressbar" [attr.aria-valuenow]="planCreditsPct" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-fill" [class.progress-low]="planCreditsPct <= 20" [style.width.%]="planCreditsPct"></div>
+              </div>
+              <p class="credit-meta">
+                @if (credits.credits_reset_at) {
+                  Se reinicia a {{ formatNum(credits.plan_credits_limit) }} el {{ formatDate(credits.credits_reset_at, true) }} (no acumulable).
+                } @else {
+                  Se reinicia a {{ formatNum(credits.plan_credits_limit) }} cada mes mientras tu plan siga activo.
+                }
+              </p>
+            </div>
+
+            <div class="credit-box credit-box-topup">
+              <div class="credit-box-head">
+                <span class="credit-label">Bolsa de créditos extra</span>
+                <span class="badge-never">No vencen</span>
+              </div>
+              <p class="topup-amount">{{ formatNum(credits.topup_credits) }} <span>respuestas</span></p>
+              <p class="credit-meta">Solo se usan cuando se agotan las 20.000 incluidas del mes.</p>
+            </div>
+          </div>
+        </article>
+
+        <article class="card plan-card topups-card" id="recargas">
+          <div>
+            <h2>Recargar respuestas adicionales</h2>
+            <p class="muted">Pago directo con Nequi, PSE o Tarjeta vía Wompi. Se suman al instante y no vencen nunca.</p>
+          </div>
+
+          @if (orderMessage) {
+            <p class="notice notice-ok" role="status">{{ orderMessage }}</p>
+          }
+          @if (orderError) {
+            <p class="notice notice-error" role="alert">{{ orderError }}</p>
+          }
+
+          <div class="topup-grid">
+            @for (pkg of topupPackages; track pkg.concept) {
+              <div class="topup-tile" [class.topup-featured]="!!pkg.badge">
+                @if (pkg.badge) {
+                  <span class="topup-badge">{{ pkg.badge }}</span>
+                }
+                <p class="topup-credits">+{{ formatNum(pkg.credits_to_add) }} respuestas</p>
+                <p class="topup-price">{{ formatCop(pkg.amount_cop) }} <span>COP</span></p>
+                <p class="topup-note">No vencen · Reactivación inmediata</p>
+                <button
+                  type="button"
+                  class="btn"
+                  [class.btn-primary]="!!pkg.badge"
+                  [class.btn-ghost]="!pkg.badge"
+                  [disabled]="!paymentsOnline || !!buyingConcept"
+                  (click)="buyTopup(pkg.concept)"
+                >
+                  {{ buyingConcept === pkg.concept ? 'Abriendo Wompi…' : 'Recargar con Wompi' }}
+                </button>
+              </div>
+            }
+          </div>
+          <p class="hint">Medios aceptados: Nequi, PSE (todos los bancos), Bancolombia, Daviplata y Tarjetas.</p>
+        </article>
+
+        <article class="card plan-card history-card">
+          <div>
+            <h2>Historial reciente de movimientos</h2>
+            <p class="muted">Últimos consumos de IA (texto = 1 crédito, audio/imagen = 2 créditos), reinicios y recargas.</p>
+          </div>
+
+          @if (credits.transactions.length) {
+            <div class="tx-table-wrap">
+              <table class="tx-table">
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Descripción</th>
+                    <th>Tipo</th>
+                    <th class="tx-right">Movimiento</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (tx of credits.transactions; track tx.id) {
+                    <tr>
+                      <td class="tx-date">{{ formatDate(tx.created_at, true) }}</td>
+                      <td>{{ tx.description }}</td>
+                      <td><span class="tx-pill">{{ txTypeLabel(tx.type) }}</span></td>
+                      <td class="tx-right" [class.tx-pos]="tx.amount > 0" [class.tx-neg]="tx.amount < 0">
+                        {{ tx.amount > 0 ? '+' : '' }}{{ formatNum(tx.amount) }}
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="muted">Aún no hay movimientos registrados en tu bolsa de respuestas.</p>
+          }
+        </article>
+      }
 
       @if (canCancel) {
         <article class="card plan-card cancel-card">

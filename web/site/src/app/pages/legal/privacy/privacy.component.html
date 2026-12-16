@@ -53,13 +53,18 @@
       <ul>
         <li><strong>Identificación y contacto:</strong> nombre, correo electrónico, nombre del negocio y, si
           inicias sesión con Google o GitHub, el identificador y nombre que ese proveedor nos comparte.</li>
-        <li><strong>WhatsApp vinculado:</strong> número del negocio y nombre del perfil.</li>
+        <li><strong>WhatsApp vinculado:</strong> número del negocio y nombre del perfil, según la conexión que elija
+          el negocio (vinculación como dispositivo o API oficial de WhatsApp Business de Meta).</li>
         <li><strong>Configuración del negocio:</strong> la información que cargas para que el asistente responda
           (productos, precios, horarios, mensajes rápidos, preferencias).</li>
-        <li><strong>Pagos:</strong> plan, fechas, valor y referencia de la transacción. Los datos de tu tarjeta
-          o cuenta bancaria los recibe y procesa directamente Wompi; {{ legal.brand }} no los almacena. Si activas
-          el cobro automático solo guardamos el identificador del medio de pago que entrega Wompi, la franquicia y
-          los últimos 4 dígitos, junto con la fecha y la IP de tu autorización.</li>
+        <li><strong>Pagos:</strong> plan y periodo contratado, compras de recargas de respuestas, fechas, valor y
+          referencia de la transacción. Los datos de tu tarjeta o cuenta bancaria los recibe y procesa directamente
+          Wompi; {{ legal.brand }} no los almacena. Si activas el cobro automático solo guardamos el identificador del
+          medio de pago que entrega Wompi, la franquicia y los últimos 4 dígitos, junto con la fecha y la IP de tu
+          autorización.</li>
+        <li><strong>Consumo del servicio:</strong> cantidad de respuestas de IA generadas para tu negocio, por tipo
+          (texto, audio o imagen), fecha y saldo del cupo y de las recargas. Este registro no incluye el contenido de
+          las respuestas.</li>
         <li><strong>Datos técnicos:</strong> dirección IP, navegador, fechas de acceso y registros de actividad
           para seguridad y auditoría, y las cookies descritas en la
           <a routerLink="/cookies">Política de Cookies</a>.</li>
@@ -81,7 +86,9 @@
           clasificar el interés de los clientes y enviar los mensajes que programes.</li>
         <li>Mostrarte, al vincular tu WhatsApp, un diagnóstico de cómo atiendes y, solo si lo autorizas aparte,
           configurar tu negocio a partir de tu historial (ver la sección 5).</li>
-        <li>Cobrar los planes, emitir facturas y atender reclamaciones sobre pagos.</li>
+        <li>Cobrar los planes y las recargas, emitir facturas y atender reclamaciones sobre pagos.</li>
+        <li>Controlar el consumo de respuestas de IA de tu plan y de tus recargas, mostrarte tu saldo y avisarte
+          cuando se acerque al límite o se agote.</li>
         <li>Darte soporte y enviarte avisos operativos (seguridad, cambios del servicio, vencimiento del plan).</li>
         <li>Proteger la plataforma: prevenir fraude, abuso y accesos no autorizados, y conservar registros de auditoría.</li>
         <li>Cumplir obligaciones legales, contables y tributarias, y atender requerimientos de autoridades.</li>
@@ -223,6 +230,19 @@
         entendemos que desististe. Respondemos en máximo 15 días hábiles, prorrogables 8 días hábiles más
         avisándote el motivo. Mientras tanto marcamos el dato como «reclamo en trámite».
       </p>
+      <h3 id="eliminacion-datos">Eliminación de datos de usuario</h3>
+      <p>
+        Si usaste un negocio que funciona con Omitel y quieres que borremos tus datos (nombre, número de teléfono y
+        mensajes del chat), sigue estos pasos:
+      </p>
+      <ul>
+        <li>Escribe a <a [href]="'mailto:' + legal.privacyEmail">{{ legal.privacyEmail }}</a> con el asunto
+          «Eliminar mis datos» y el número de WhatsApp que usaste.</li>
+        <li>Te respondemos para verificar tu identidad. Una vez verificada, borramos tus datos de nuestros
+          sistemas en máximo 15 días hábiles, salvo los que debamos conservar por ley.</li>
+        <li>El negocio también puede dejar de recibir tus mensajes desconectando su número desde el panel de
+          Omitel o desde WhatsApp Business en Dispositivos vinculados.</li>
+      </ul>
     </section>
 
     <section id="seguridad">
@@ -243,8 +263,9 @@
           del diagnóstico se conservan mientras tu cuenta esté activa.</li>
         <li>Si cancelas tu cuenta, borramos o anonimizamos las conversaciones y la configuración del negocio en
           máximo {{ legal.deletionDays }} días.</li>
-        <li>Conservamos la información de pagos y facturación durante el tiempo que exige la ley comercial y
-          tributaria (hasta 10 años), y la prueba de tu autorización mientras pueda ser requerida.</li>
+        <li>Conservamos la información de pagos, facturación y el registro de consumo de respuestas durante el tiempo
+          que exige la ley comercial y tributaria (hasta 10 años), y la prueba de tu autorización mientras pueda ser
+          requerida.</li>
       </ul>
     </section>
 

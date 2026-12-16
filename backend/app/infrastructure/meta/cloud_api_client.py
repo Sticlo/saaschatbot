@@ -299,6 +299,16 @@ class MetaCloudAPIClient:
             raise MetaCloudAPIError(f"No se pudo suscribir el WABA: {exc}") from exc
         return self._parse_json(response)
 
+    def create_message_template(self, *, waba_id: str, access_token: str, payload: dict) -> dict:
+        """Crea una plantilla en el WABA del cliente (Graph API: POST /{waba_id}/message_templates)."""
+        url = f"{_graph_base()}/{waba_id}/message_templates"
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                response = client.post(url, headers=_auth_headers(access_token), json=payload)
+        except httpx.HTTPError as exc:
+            raise MetaCloudAPIError(f"No se pudo crear la plantilla en Meta: {exc}") from exc
+        return self._parse_json(response)
+
     def _post_messages(self, phone_number_id: str, access_token: str, body: dict) -> dict:
         url = f"{_graph_base()}/{phone_number_id}/messages"
         try:

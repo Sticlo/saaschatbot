@@ -117,20 +117,34 @@ def chat_completion(
                 errors.append(f"DeepSeek: {exc}")
                 _report_deepseek_failure(exc)
                 break
+            except Exception as exc:
+                # Un fallo inesperado de DeepSeek no debe tumbar el chat: pasa al respaldo.
+                log.exception("DeepSeek falló de forma inesperada (intento %s)", attempt)
+                errors.append(f"DeepSeek: {exc}")
+                break
 
     if gemini_client.is_configured():
-        try:
-            text = gemini_client.chat_text(
-                messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=effective_timeout,
-            )
-            log.info("Respuesta IA servida por Gemini (respaldo)")
-            return text
-        except gemini_client.GeminiError as exc:
-            log.warning("Gemini (respaldo) falló: %s", exc)
-            errors.append(f"Gemini: {exc}")
+        last_gemini: Optional[gemini_client.GeminiError] = None
+        for attempt in (1, 2):
+            try:
+                text = gemini_client.chat_text(
+                    messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=effective_timeout,
+                )
+                log.info("Respuesta IA servida por Gemini (respaldo)")
+                return text
+            except gemini_client.GeminiError as exc:
+                last_gemini = exc
+                log.warning("Gemini (respaldo) falló (intento %s): %s", attempt, exc)
+                transient = exc.status_code in (None, 429, 500, 502, 503, 504)
+                if attempt == 1 and transient:
+                    time.sleep(RETRY_DELAY_SECONDS)
+                    continue
+                break
+        if last_gemini is not None:
+            errors.append(f"Gemini: {last_gemini}")
 
     from app.application.monitoring.dev_alerts import alert_dev
 

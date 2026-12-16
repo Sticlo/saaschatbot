@@ -179,8 +179,17 @@ def _completion_message(payload: dict[str, Any], timeout: float) -> dict[str, An
             status_code=response.status_code,
         )
 
-    data = response.json()
-    choices = data.get("choices") or []
-    if not choices:
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise DeepSeekError("DeepSeek devolvió una respuesta inválida") from exc
+    # A veces responde 200 con cuerpo vacío o null: sin esto el chat se cae y no pasa a Gemini.
+    if not isinstance(data, dict):
         raise DeepSeekError("DeepSeek devolvió respuesta vacía")
-    return choices[0].get("message") or {}
+    choices = data.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        raise DeepSeekError("DeepSeek devolvió respuesta vacía")
+    message = choices[0].get("message") or {}
+    if not isinstance(message, dict):
+        raise DeepSeekError("DeepSeek devolvió respuesta vacía")
+    return message

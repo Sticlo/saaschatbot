@@ -28,6 +28,13 @@ x-app-env: &app-env
     CHATWOOT_ENABLED: "false"
     # La API solo la alcanza Caddy: confiar en sus X-Forwarded-For para IP real (rate limit).
     FORWARDED_ALLOW_IPS: "*"
+    # Servidor de 4 GB: sin esto cada hilo de Python abre su propio arena de memoria de glibc y los
+    # procesos crecen cientos de MB que no devuelven (hasta que el sistema los mata por OOM).
+    MALLOC_ARENA_MAX: "2"
+    # Pool por proceso: la API pasó de 4 a 3 procesos, así que cada uno recibe un poco más de margen.
+    # Presupuesto: ~10 procesos × 12 = 120 conexiones, bajo max_connections=200 de Postgres.
+    DB_POOL_SIZE: "8"
+    DB_MAX_OVERFLOW: "4"
 
 x-app: &app
   build: *app-build
@@ -187,10 +194,12 @@ services:
       - ./backups:/backups:ro
     command: >
       gunicorn app.presentation.main:app
-      -w 4
+      -w 3
       -k uvicorn.workers.UvicornWorker
       -b 0.0.0.0:8000
       --timeout 120
+      --max-requests 800
+      --max-requests-jitter 200
       --access-logfile -
       --error-logfile -
     healthcheck:

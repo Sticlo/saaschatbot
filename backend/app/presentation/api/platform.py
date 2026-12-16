@@ -35,6 +35,9 @@ class PlatformTenantUpdate(BaseModel):
     overrides: Optional[dict[str, Any]] = None
     reset_ai_today: bool = False
     content_reviewed: bool = False
+    enforce_credits: Optional[bool] = None
+    adjust_topup_credits: Optional[int] = Field(default=None, ge=-1_000_000, le=1_000_000)
+    reset_plan_credits: bool = False
 
 
 def _tenant_or_404(db: Session, tenant_id: uuid.UUID) -> Tenant:
@@ -132,6 +135,9 @@ def platform_update_tenant(
             overrides=body.overrides,
             reset_ai_today=body.reset_ai_today,
             content_reviewed=body.content_reviewed,
+            enforce_credits=body.enforce_credits,
+            adjust_topup_credits=body.adjust_topup_credits,
+            reset_plan_credits=body.reset_plan_credits,
         )
     except PlatformError as exc:
         db.rollback()

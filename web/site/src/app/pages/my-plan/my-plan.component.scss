@@ -504,6 +504,212 @@ legend {
   }
 }
 
+/* —— Consumo y Facturación (bolsa mensual + recargas prepago) —— */
+
+.credits-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 1rem;
+}
+
+.credit-box {
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #ffffff;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.credit-box-topup {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.credit-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.credit-label {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: #f3f4f6;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #f97316;
+  transition: width 0.35s ease;
+}
+
+.progress-fill.progress-low {
+  background: #dc2626;
+}
+
+.credit-meta {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.badge-never {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #c2410c;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.topup-amount {
+  margin: 0;
+  font-size: 1.85rem;
+  font-weight: 800;
+  color: #1d1d1f;
+  line-height: 1.1;
+
+  span {
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+}
+
+.topup-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.9rem;
+}
+
+.topup-tile {
+  position: relative;
+  display: grid;
+  gap: 0.55rem;
+  padding: 1.15rem 1rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #ffffff;
+  align-content: space-between;
+}
+
+.topup-tile.topup-featured {
+  border: 2px solid #f97316;
+  background: #fffaf5;
+}
+
+.topup-badge {
+  position: absolute;
+  top: -11px;
+  right: 12px;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: #f97316;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.topup-credits {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #1d1d1f;
+}
+
+.topup-price {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #f97316;
+
+  span {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+}
+
+.topup-note {
+  margin: 0 0 0.25rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.tx-table-wrap {
+  overflow-x: auto;
+}
+
+.tx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+
+  th,
+  td {
+    padding: 0.65rem 0.5rem;
+    border-top: 1px solid var(--border);
+    text-align: left;
+    vertical-align: middle;
+  }
+
+  thead th {
+    border-top: none;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+}
+
+.tx-date {
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.tx-pill {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #374151;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tx-right {
+  text-align: right !important;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tx-pos {
+  color: #15803d;
+}
+
+.tx-neg {
+  color: #374151;
+}
+
+@media (max-width: 640px) {
+  .credits-grid,
+  .topup-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .modal,
   .skeleton {

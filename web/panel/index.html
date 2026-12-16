@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/panel/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/panel/apple-touch-icon.png">
   <script src="/static/panel/theme.js?v=1"></script>
-  <link rel="stylesheet" href="/static/panel/styles.css?v=134" />
+  <link rel="stylesheet" href="/static/panel/styles.css?v=135" />
 </head>
 <body>
   <div id="app">
@@ -137,6 +137,7 @@
           <div class="topbar-wa-actions">
             <button id="wa-reset-chats-btn" class="menu-item hidden">Limpiar chats de otro celular</button>
             <a id="wa-chatwoot-link" class="menu-item hidden" href="#" target="_blank" rel="noopener noreferrer">Abrir Chatwoot</a>
+            <button id="wa-meta-template-btn" class="menu-item hidden">Crear plantilla de Meta</button>
             <button id="wa-disconnect-btn" class="menu-item menu-danger hidden">Desvincular WhatsApp</button>
           </div>
           <button id="logout-btn" class="menu-item menu-danger">Cerrar sesión</button>
@@ -1212,6 +1213,40 @@
     </div>
   </div>
 
-  <script src="/static/panel/app.js?v=215"></script>
+  <dialog id="meta-template-dialog" class="meta-template-dialog">
+    <form id="meta-template-form" class="meta-template-form">
+      <h3>Crear plantilla de WhatsApp</h3>
+      <p class="muted">Se envía a Meta para revisión. Meta la aprueba en minutos u horas.</p>
+      <label class="field">
+        <span>Nombre (minúsculas, números y guion bajo)</span>
+        <input id="mt-name" type="text" required pattern="[a-z0-9_]+" placeholder="recordatorio_cita" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>Categoría</span>
+        <select id="mt-category">
+          <option value="UTILITY">Utilidad</option>
+          <option value="MARKETING">Marketing</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Idioma</span>
+        <select id="mt-language">
+          <option value="es">Español</option>
+          <option value="en_US">English (US)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Texto (usa {{1}} para una variable)</span>
+        <textarea id="mt-body" rows="4" required maxlength="1024">Hola {{1}}, te recordamos tu cita de mañana.</textarea>
+      </label>
+      <p id="mt-result" class="muted"></p>
+      <p id="mt-error" class="error hidden" role="alert"></p>
+      <div class="meta-template-actions">
+        <button type="button" id="mt-cancel" class="btn ghost">Cerrar</button>
+        <button type="submit" id="mt-submit" class="btn primary">Crear plantilla</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="/static/panel/app.js?v=219"></script>
 </body>
 </html>

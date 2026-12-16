@@ -297,6 +297,11 @@ def handle_wompi_event(db: Session, event: dict[str, Any]) -> None:
     if event_type != "transaction.updated":
         return
 
+    from app.application.billing.payment_order_service import handle_wompi_order_event
+
+    if handle_wompi_order_event(db, event):
+        return
+
     transaction = (event.get("data") or {}).get("transaction") or {}
     reference = transaction.get("reference")
     if not reference:

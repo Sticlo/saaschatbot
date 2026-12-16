@@ -12,7 +12,7 @@
         <li><a [routerLink]="[]" fragment="servicio">El servicio</a></li>
         <li><a [routerLink]="[]" fragment="whatsapp">WhatsApp y Meta</a></li>
         <li><a [routerLink]="[]" fragment="cuenta">Tu cuenta</a></li>
-        <li><a [routerLink]="[]" fragment="planes">Prueba, planes y pagos</a></li>
+        <li><a [routerLink]="[]" fragment="planes">Prueba, planes, respuestas y pagos</a></li>
         <li><a [routerLink]="[]" fragment="retracto">Retracto y reembolsos</a></li>
         <li><a [routerLink]="[]" fragment="uso">Uso aceptable</a></li>
         <li><a [routerLink]="[]" fragment="datos">Datos de tus clientes</a></li>
@@ -51,8 +51,11 @@
       <ul>
         <li>{{ legal.brand }} no está afiliado, patrocinado ni respaldado por WhatsApp ni por Meta Platforms. Las
           marcas pertenecen a sus titulares.</li>
-        <li>La conexión funciona vinculando {{ legal.brand }} como dispositivo de tu cuenta de WhatsApp, igual que
-          WhatsApp Web. Debes cumplir los términos y políticas de WhatsApp.</li>
+        <li>Según el tipo de conexión que elijas, el servicio funciona de dos formas: (a) vinculando
+          {{ legal.brand }} como dispositivo de tu cuenta de WhatsApp, igual que WhatsApp Web; o (b) a través de la
+          API oficial de WhatsApp Business Platform de Meta. En la opción (b) también aplican las políticas
+          comerciales y de mensajería de Meta, y los cargos que Meta cobre por los mensajes se te informan antes de
+          activar la conexión. En todo caso debes cumplir los términos y políticas de WhatsApp y de Meta.</li>
         <li>WhatsApp puede limitar, suspender o bloquear números según sus propias reglas, en especial ante envíos
           masivos, mensajes no solicitados o reportes de spam. {{ legal.brand }} no controla esas decisiones y no
           responde por bloqueos de tu número.</li>
@@ -70,19 +73,36 @@
     </section>
 
     <section id="planes">
-      <h2>5. Prueba gratuita, planes y pagos</h2>
+      <h2>5. Prueba gratuita, planes, respuestas y pagos</h2>
       <ul>
         <li>La prueba gratuita dura 3 días desde el registro, no requiere medio de pago y no genera cobros. Al
           terminar, el asistente deja de responder hasta que actives un plan; tus datos y configuración se
           conservan.</li>
         <li>Los precios están en pesos colombianos e incluyen los impuestos que apliquen, salvo que se indique lo
-          contrario. Los pagos se procesan a través de Wompi.</li>
-        <li>Cada pago activa el plan por 30 días. Si renuevas antes de que venza, los días se suman al periodo
-          vigente.</li>
+          contrario. Aplican los precios publicados en la página de <a routerLink="/precios">precios</a> al momento
+          de la compra. Los pagos se procesan a través de Wompi.</li>
+        <li><strong>Planes.</strong> Puedes elegir el plan mensual, trimestral o anual. Cada plan incluye un cupo
+          mensual de respuestas de IA. El plan trimestral y el anual tienen un valor menor por mes frente al pago
+          mensual y cubren el periodo completo que pagas.</li>
+        <li><strong>Qué cuenta como respuesta.</strong> Una respuesta de texto cuenta como 1. Una respuesta generada
+          a partir de una nota de voz o de una imagen cuenta como 2. Los seguimientos y las confirmaciones automáticas
+          que envía el asistente también cuentan. Puedes ver tu consumo y tu saldo en
+          <a routerLink="/mi-plan">Mi plan</a>.</li>
+        <li><strong>Cupo mensual.</strong> El cupo del plan se reinicia cada 30 días desde su activación y no se
+          acumula: las respuestas del cupo que no uses en ese periodo no pasan al siguiente.</li>
+        <li><strong>Recargas.</strong> Si necesitas más respuestas en un mes, puedes comprar paquetes adicionales.
+          Las recargas se pagan una sola vez, <strong>no vencen</strong> y se consumen después de agotar el cupo del
+          plan. Para usarlas, tu plan debe estar activo.</li>
+        <li><strong>Pausa por consumo.</strong> Cuando se agotan el cupo del plan y las recargas, el asistente deja de
+          responder de forma automática (pausa segura) y tus asesores siguen atendiendo desde el panel. Te avisamos
+          por correo cuando tu consumo llegue al 80% y cuando se agote. Puedes reactivar la IA comprando una recarga
+          o cuando se reinicie el cupo mensual.</li>
+        <li>Cada pago activa el plan por el periodo elegido: 30 días (mensual), 90 días (trimestral) o 365 días
+          (anual). Si renuevas antes de que venza, los días se suman al periodo vigente.</li>
         <li><strong>Cobro automático (opcional).</strong> Solo se activa si guardas una tarjeta o cuenta Nequi en
           <a routerLink="/mi-plan">Mi plan</a> y marcas expresamente la casilla que autoriza a Omitel a cobrar el
           valor del plan cada 30 días. Los datos del medio de pago los custodia Wompi; Omitel no los almacena.
-          Mientras esté activo:
+          Aplica al plan mensual y, si lo tienes activo, se cobra en periodos de 30 días. Mientras esté activo:
           <ul>
             <li>Te enviamos un correo {{ legal.renewalNoticeDays }} días antes de cada cobro con el valor y la fecha.</li>
             <li>El cobro se hace 1 día antes de que venza el periodo, por el precio vigente del plan. Si el precio
@@ -93,9 +113,16 @@
               Mi plan. Al cancelar no se vuelve a cobrar y conservas el acceso hasta el final del periodo pagado.</li>
           </ul>
         </li>
-        <li>Si no activas el cobro automático, para continuar debes pagar manualmente el siguiente periodo.</li>
-        <li>Al vencer el plan tienes {{ legal.graceDays }} días de gracia; después, las funciones de pago se
-          suspenden hasta que renueves. Tus datos se conservan mientras la cuenta exista.</li>
+        <li>Los planes trimestral y anual y las recargas son pagos únicos por el periodo o paquete elegido: no se
+          renuevan ni se cobran solos. Si no activas el cobro automático, para continuar debes pagar el siguiente
+          periodo desde <a routerLink="/mi-plan">Mi plan</a>.</li>
+        <li>Al vencer el periodo tienes {{ legal.graceDays }} días de gracia, durante los cuales el asistente sigue
+          funcionando. Después el plan queda con pago pendiente: el asistente deja de responder y las recargas no se
+          pueden usar hasta que renueves. Tus datos se conservan mientras la cuenta exista.</li>
+        <li><strong>Cuentas que ya usaban {{ legal.brand }}.</strong> Las cuentas activas antes de esta versión de
+          los términos conservan sus condiciones comerciales, incluido el precio que tengan acordado. Si en el futuro
+          necesitamos cambiarlas, te avisaremos por escrito con al menos 30 días de anticipación y podrás cancelar
+          antes de que el cambio entre en vigor.</li>
         <li>Emitimos factura electrónica con los datos que nos suministres.</li>
       </ul>
     </section>
@@ -107,7 +134,9 @@
         al pago (artículo 47 de la Ley 1480 de 2011) escribiendo a
         <a [href]="'mailto:' + legal.supportEmail">{{ legal.supportEmail }}</a>; te devolvemos el dinero en máximo
         30 días calendario. También puedes solicitar la reversión del pago en los casos del artículo 51 de la misma
-        ley. Fuera de esos casos no hacemos reembolsos por periodos usados parcialmente.
+        ley. Fuera de esos casos no hacemos reembolsos por periodos usados parcialmente. Las respuestas de recargas
+        o del cupo ya consumidas no son reembolsables; si ejerces el retracto dentro de plazo, devolvemos el valor de
+        las respuestas no utilizadas.
       </p>
     </section>
 

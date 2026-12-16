@@ -1,0 +1,416 @@
+"""Órdenes de pago en Wompi para suscripciones por ciclo y paquetes prepago de créditos."""
+from __future__ import annotations
+
+import logging
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+from urllib.parse import quote
+
+from sqlalchemy.orm import Session
+
+from app.application.billing.credit_service import (
+    MONTHLY_PLAN_CREDITS,
+    add_topup_credits,
+    reset_monthly_plan_credits,
+)
+from app.application.billing.plan_service import ensure_default_plan
+from app.application.billing.subscription_service import activate_paid_subscription, get_tenant_subscription
+from app.application.billing.tenant_service import log_audit
+from app.application.billing.wompi_service import (
+    WompiError,
+    build_integrity_signature,
+    cop_to_wompi_cents,
+    fetch_transaction,
+    find_transaction_by_reference,
+    wompi_enabled,
+)
+from app.config import settings
+from app.domain.entities import PaymentOrder, Tenant, User
+from app.domain.entities.enums import (
+    BillingCycle,
+    PaymentOrderConcept,
+    PaymentOrderStatus,
+    PlanStatus,
+    TenantPlan,
+)
+from app.infrastructure.cache.redis_client import cache_set, tenant_cache_key
+
+log = logging.getLogger(__name__)
+
+
+class PaymentOrderError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class OrderConceptSpec:
+    concept: str
+    label: str
+    amount_cop: int
+    credits_to_add: int
+    is_subscription: bool
+    billing_cycle: Optional[str] = None
+    period_days: int = 0
+    badge: Optional[str] = None
+
+
+ORDER_CATALOG: dict[str, OrderConceptSpec] = {
+    PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value: OrderConceptSpec(
+        concept=PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value,
+        label="Plan Mensual (20.000 respuestas/mes)",
+        amount_cop=250_000,
+        credits_to_add=MONTHLY_PLAN_CREDITS,
+        is_subscription=True,
+        billing_cycle=BillingCycle.MONTHLY.value,
+        period_days=30,
+    ),
+    PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value: OrderConceptSpec(
+        concept=PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value,
+        label="Plan Trimestral · -10% (20.000 respuestas/mes)",
+        amount_cop=675_000,
+        credits_to_add=MONTHLY_PLAN_CREDITS,
+        is_subscription=True,
+        billing_cycle=BillingCycle.QUARTERLY.value,
+        period_days=90,
+        badge="-10%",
+    ),
+    PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value: OrderConceptSpec(
+        concept=PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value,
+        label="Plan Anual · 2 meses gratis (20.000 respuestas/mes)",
+        amount_cop=2_400_000,
+        credits_to_add=MONTHLY_PLAN_CREDITS,
+        is_subscription=True,
+        billing_cycle=BillingCycle.ANNUAL.value,
+        period_days=365,
+        badge="2 meses gratis",
+    ),
+    PaymentOrderConcept.TOPUP_10K.value: OrderConceptSpec(
+        concept=PaymentOrderConcept.TOPUP_10K.value,
+        label="+10.000 respuestas IA (no vencen)",
+        amount_cop=50_000,
+        credits_to_add=10_000,
+        is_subscription=False,
+    ),
+    PaymentOrderConcept.TOPUP_20K.value: OrderConceptSpec(
+        concept=PaymentOrderConcept.TOPUP_20K.value,
+        label="+20.000 respuestas IA (no vencen)",
+        amount_cop=100_000,
+        credits_to_add=20_000,
+        is_subscription=False,
+        badge="Más elegido",
+    ),
+    PaymentOrderConcept.TOPUP_50K.value: OrderConceptSpec(
+        concept=PaymentOrderConcept.TOPUP_50K.value,
+        label="+50.000 respuestas IA (no vencen)",
+        amount_cop=250_000,
+        credits_to_add=50_000,
+        is_subscription=False,
+    ),
+}
+
+TOPUP_PACKAGES: list[OrderConceptSpec] = [
+    ORDER_CATALOG[PaymentOrderConcept.TOPUP_10K.value],
+    ORDER_CATALOG[PaymentOrderConcept.TOPUP_20K.value],
+    ORDER_CATALOG[PaymentOrderConcept.TOPUP_50K.value],
+]
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def new_order_reference(tenant_id: Any) -> str:
+    token = secrets.token_hex(6)
+    tenant_part = str(tenant_id).replace("-", "")[:8]
+    return f"ord-{tenant_part}-{token}"
+
+
+def site_order_return_url(reference: str) -> str:
+    base = f"{settings.site_public_url.rstrip('/')}/mi-plan"
+    return f"{base}?order=done&ref={quote(reference)}"
+
+
+def create_payment_order(
+    db: Session,
+    *,
+    tenant: Tenant,
+    user: User,
+    concept: str,
+) -> dict[str, Any]:
+    if not wompi_enabled():
+        raise PaymentOrderError("Pagos con Wompi aún no están configurados en el servidor.")
+
+    spec = ORDER_CATALOG.get((concept or "").strip().lower())
+    if spec is None:
+        raise PaymentOrderError("Concepto de pago inválido.")
+
+    amount_in_cents = cop_to_wompi_cents(spec.amount_cop)
+    reference = new_order_reference(tenant.id)
+    integrity_signature = build_integrity_signature(reference, amount_in_cents)
+
+    order = PaymentOrder(
+        tenant_id=tenant.id,
+        reference=reference,
+        concept=spec.concept,
+        amount_cop=spec.amount_cop,
+        credits_to_add=spec.credits_to_add,
+        status=PaymentOrderStatus.PENDING.value,
+        customer_email=user.email.lower(),
+    )
+    db.add(order)
+    db.flush()
+
+    from app.application.billing.checkout_service import wompi_return_base_url
+
+    redirect_url = f"{wompi_return_base_url()}/api/v1/billing/wompi/return?ref={reference}"
+
+    return {
+        "reference": reference,
+        "concept": spec.concept,
+        "label": spec.label,
+        "amount_cop": spec.amount_cop,
+        "amount_in_cents": amount_in_cents,
+        "credits_to_add": spec.credits_to_add,
+        "currency": "COP",
+        "public_key": settings.wompi_public_key,
+        "integrity_signature": integrity_signature,
+        "redirect_url": redirect_url,
+        "customer_email": user.email,
+        "customer_name": user.full_name or user.email.split("@")[0],
+    }
+
+
+def get_order_by_reference(db: Session, reference: str) -> Optional[PaymentOrder]:
+    return db.query(PaymentOrder).filter(PaymentOrder.reference == reference).first()
+
+
+def get_order_for_tenant(
+    db: Session, *, tenant_id: Any, reference: str
+) -> Optional[PaymentOrder]:
+    return (
+        db.query(PaymentOrder)
+        .filter(
+            PaymentOrder.tenant_id == tenant_id,
+            PaymentOrder.reference == reference,
+        )
+        .first()
+    )
+
+
+def transaction_matches_order(order: PaymentOrder, transaction: dict[str, Any]) -> bool:
+    reference = str(transaction.get("reference") or "").strip()
+    try:
+        amount = int(transaction.get("amount_in_cents"))
+    except (TypeError, ValueError):
+        amount = None
+    currency = str(transaction.get("currency") or "").upper()
+    expected_cents = cop_to_wompi_cents(order.amount_cop)
+    ok = reference == order.reference and amount == expected_cents and currency == "COP"
+    if not ok:
+        log.warning(
+            "Wompi tx no coincide con orden %s: ref=%s monto=%s/%s moneda=%s",
+            order.reference,
+            reference,
+            amount,
+            expected_cents,
+            currency,
+        )
+    return ok
+
+
+def fulfill_payment_order(
+    db: Session,
+    *,
+    order: PaymentOrder,
+    gateway_tx_id: Optional[str],
+    wompi_status: str,
+    failure_reason: Optional[str] = None,
+) -> bool:
+    """Aplica el pago aprobado (suscripción o recarga) de forma idempotente."""
+    # Bloquea la orden para evitar doble abono si llegan webhook y retorno al mismo tiempo.
+    locked = (
+        db.query(PaymentOrder)
+        .filter(PaymentOrder.id == order.id)
+        .with_for_update()
+        .first()
+    )
+    if locked is None:
+        return False
+    if locked.status in (PaymentOrderStatus.APPROVED.value, PaymentOrderStatus.DECLINED.value):
+        return False
+
+    normalized = (wompi_status or "").upper()
+    if normalized != "APPROVED":
+        if normalized in ("DECLINED", "VOIDED", "ERROR"):
+            locked.status = PaymentOrderStatus.DECLINED.value
+            locked.failure_reason = (failure_reason or normalized)[:300]
+            if gateway_tx_id:
+                locked.gateway_tx_id = gateway_tx_id
+            db.flush()
+        return False
+
+    spec = ORDER_CATALOG.get(locked.concept)
+    tenant = db.query(Tenant).filter(Tenant.id == locked.tenant_id).with_for_update().first()
+    if spec is None or tenant is None:
+        log.error("PaymentOrder %s con concepto/tenant inválido", locked.reference)
+        return False
+
+    now = datetime.now(timezone.utc)
+    locked.status = PaymentOrderStatus.APPROVED.value
+    locked.gateway_tx_id = gateway_tx_id
+    locked.paid_at = now
+
+    if spec.is_subscription:
+        base_start = now
+        if (
+            tenant.plan_status == PlanStatus.ACTIVE.value
+            and tenant.current_period_end is not None
+            and _aware(tenant.current_period_end) > now
+        ):
+            base_start = _aware(tenant.current_period_end)
+        new_end = base_start + timedelta(days=spec.period_days)
+
+        tenant.plan_status = PlanStatus.ACTIVE.value
+        tenant.billing_cycle = spec.billing_cycle or BillingCycle.MONTHLY.value
+        tenant.current_period_end = new_end
+        tenant.plan = TenantPlan.PAID.value
+        cache_set(tenant_cache_key(str(tenant.id), "plan"), tenant.plan, ttl_seconds=900)
+
+        # Reinicia los 20.000 créditos del plan y fija el próximo reinicio en 30 días.
+        reset_monthly_plan_credits(
+            db,
+            tenant_id=tenant.id,
+            description=f"Activación {spec.label}",
+            credits=MONTHLY_PLAN_CREDITS,
+            next_reset_at=now + timedelta(days=30),
+        )
+
+        # Mantener tabla `subscriptions` sincronizada con el nuevo periodo pagado.
+        sub = get_tenant_subscription(db, tenant.id)
+        if sub is not None:
+            plan = sub.plan or ensure_default_plan(db)
+            activate_paid_subscription(
+                db,
+                tenant=tenant,
+                subscription=sub,
+                plan=plan,
+                wompi_transaction_id=gateway_tx_id,
+                period_start=now,
+                period_end=new_end,
+            )
+
+        log_audit(
+            db,
+            tenant_id=tenant.id,
+            user_id=None,
+            action="subscription.activated",
+            details={
+                "concept": spec.concept,
+                "billing_cycle": tenant.billing_cycle,
+                "reference": locked.reference,
+                "gateway_tx_id": gateway_tx_id,
+                "amount_cop": locked.amount_cop,
+            },
+            ip_address=None,
+        )
+    else:
+        credits = int(locked.credits_to_add or spec.credits_to_add)
+        formatted = f"{credits:,}".replace(",", ".")
+        add_topup_credits(
+            db,
+            tenant_id=tenant.id,
+            credits=credits,
+            description=f"Recarga paquete +{formatted} respuestas",
+        )
+        log_audit(
+            db,
+            tenant_id=tenant.id,
+            user_id=None,
+            action="credits.topup_purchased",
+            details={
+                "concept": spec.concept,
+                "credits_added": credits,
+                "reference": locked.reference,
+                "gateway_tx_id": gateway_tx_id,
+                "amount_cop": locked.amount_cop,
+            },
+            ip_address=None,
+        )
+
+    from app.application.integration.siochat import record_event
+
+    record_event(db, tenant, "pago", monto=locked.amount_cop)
+    db.flush()
+    return True
+
+
+def sync_order_with_wompi(
+    db: Session, *, order: PaymentOrder, transaction_id: str
+) -> bool:
+    transaction = fetch_transaction(transaction_id)
+    if not transaction or not transaction_matches_order(order, transaction):
+        return False
+    return fulfill_payment_order(
+        db,
+        order=order,
+        gateway_tx_id=str(transaction.get("id") or transaction_id),
+        wompi_status=str(transaction.get("status") or ""),
+        failure_reason=transaction.get("status_message"),
+    )
+
+
+def sync_order_by_reference(db: Session, *, order: PaymentOrder) -> bool:
+    try:
+        transaction = find_transaction_by_reference(order.reference)
+    except WompiError:
+        return False
+    if not transaction or not transaction.get("id"):
+        return False
+    status = str(transaction.get("status") or "").upper()
+    if status == "PENDING" or not transaction_matches_order(order, transaction):
+        return False
+    return fulfill_payment_order(
+        db,
+        order=order,
+        gateway_tx_id=str(transaction["id"]),
+        wompi_status=status,
+        failure_reason=transaction.get("status_message"),
+    )
+
+
+def handle_wompi_order_event(db: Session, event: dict[str, Any]) -> bool:
+    """Procesa un evento `transaction.updated` si corresponde a una `PaymentOrder`.
+    Retorna True si encontró la orden (procesada o ignorada), False si no pertenece a `payment_orders`."""
+    if event.get("event") != "transaction.updated":
+        return False
+
+    transaction = (event.get("data") or {}).get("transaction") or {}
+    reference = str(transaction.get("reference") or "").strip()
+    if not reference:
+        return False
+
+    order = get_order_by_reference(db, reference)
+    if order is None:
+        return False
+
+    tx_id = str(transaction.get("id") or "").strip()
+    confirmed = fetch_transaction(tx_id) if tx_id else None
+    if confirmed is not None:
+        transaction = confirmed
+    elif (transaction.get("status") or "").upper() == "APPROVED" and (settings.wompi_private_key or "").strip():
+        log.warning("No se pudo confirmar en Wompi la orden %s (tx %s); se reintenta luego", reference, tx_id)
+        return True
+
+    if not transaction_matches_order(order, transaction):
+        return True
+
+    fulfill_payment_order(
+        db,
+        order=order,
+        gateway_tx_id=str(transaction.get("id") or tx_id) or None,
+        wompi_status=str(transaction.get("status") or ""),
+        failure_reason=transaction.get("status_message"),
+    )
+    return True

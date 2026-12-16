@@ -18,6 +18,8 @@ from app.presentation.schemas.whatsapp import (
     WhatsAppEmbeddedSignupCompleteRequest,
     WhatsAppEmbeddedSignupConfigResponse,
     WhatsAppMetaConnectRequest,
+    WhatsAppMetaTemplateCreate,
+    WhatsAppMetaTemplateResponse,
     WhatsAppStatusResponse,
     WhatsAppSyncDebugResponse,
     WhatsAppSyncResponse,
@@ -449,6 +451,47 @@ def whatsapp_status(current: RequireViewer, db: Session = Depends(get_db)):
         ensure_evolution_webhook(session, tenant_id, force=False)
 
     return response
+
+
+@router.post("/meta/templates", response_model=WhatsAppMetaTemplateResponse)
+def create_meta_template(
+    body: WhatsAppMetaTemplateCreate,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    """Crea una plantilla de mensaje en el WABA oficial del negocio y la deja en revisión de Meta."""
+    from app.application.whatsapp.meta_cloud_service import is_meta_session
+    from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
+
+    session = db.query(WhatsAppSession).filter(WhatsAppSession.tenant_id == current.tenant_id).first()
+    if session is None or not is_meta_session(session):
+        raise HTTPException(status_code=409, detail="Esta cuenta no está conectada a WhatsApp oficial (Meta)")
+    if not session.meta_waba_id or not session.meta_access_token:
+        raise HTTPException(status_code=409, detail="Falta el WABA o el token de Meta para esta cuenta")
+
+    component: dict = {"type": "BODY", "text": body.body_text}
+    if "{{1}}" in body.body_text:
+        component["example"] = {"body_text": [["Juan"]]}
+    payload = {
+        "name": body.name,
+        "language": body.language,
+        "category": body.category,
+        "components": [component],
+    }
+    try:
+        data = meta_cloud_client.create_message_template(
+            waba_id=session.meta_waba_id,
+            access_token=session.meta_access_token,
+            payload=payload,
+        )
+    except MetaCloudAPIError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return WhatsAppMetaTemplateResponse(
+        id=str(data.get("id") or ""),
+        name=body.name,
+        status=str(data.get("status") or "PENDING"),
+        category=str(data.get("category") or body.category),
+    )
 
 
 @router.get("/diagnostic")

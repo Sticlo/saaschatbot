@@ -24,7 +24,7 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # Llamadas servidor a servidor (Evolution, Wompi, Chatwoot): no traen Origin ni cookie de sesión.
-_MACHINE_PREFIXES = ("/webhooks/", "/api/v1/billing/wompi/webhook")
+_MACHINE_PREFIXES = ("/webhooks/", "/api/webhooks/", "/api/v1/billing/wompi/webhook")
 _UPLOAD_PREFIXES = ("/api/v1/outbound/assets", "/api/v1/quick-shortcuts/files")
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 

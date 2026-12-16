@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.application.ai.ai_mode_service import resolve_ai_mode
 from app.application.ai.ai_usage_service import build_ai_usage_summary
+from app.application.billing.credit_service import get_credit_summary
 from app.application.billing.tenant_profile_service import get_or_create_tenant_profile
 from app.domain.entities import Tenant
 from app.infrastructure.persistence.database import get_db
@@ -22,6 +23,7 @@ def ai_status(current: RequireViewer, db: Session = Depends(get_db)):
     tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
     profile = get_or_create_tenant_profile(db, current.tenant_id) if tenant else None
     usage = build_ai_usage_summary(db, tenant) if tenant else {}
+    credits = get_credit_summary(db, tenant) if tenant else None
 
     return {
         "configured": is_configured(),
@@ -30,5 +32,6 @@ def ai_status(current: RequireViewer, db: Session = Depends(get_db)):
         "classifier_mode": "llm" if settings.ai_classifier_use_llm else "rules",
         "provider_ok": True,
         "provider_error": None,
+        "credits": credits,
         **usage,
     }

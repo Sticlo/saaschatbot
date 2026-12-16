@@ -8,8 +8,11 @@ import {
   BillingConfig,
   BusinessResults,
   CheckoutStatus,
+  CreditSummary,
   PaymentMethodResult,
+  PaymentOrderStatus,
   SubscriptionSummary,
+  TopupPackageItem,
   WompiTerms,
 } from '../../core/models/billing.model';
 import { Plan } from '../../core/models/plan.model';
@@ -27,6 +30,14 @@ import { ShellComponent } from '../../layout/shell/shell.component';
 
 type MethodTab = 'CARD' | 'NEQUI' | 'WOMPI';
 type Phase = 'idle' | 'tokenizing' | 'nequi_waiting' | 'charging' | 'polling';
+
+const WOMPI_WEB_CHECKOUT = 'https://checkout.wompi.co/p/';
+
+const DEFAULT_TOPUP_PACKAGES: TopupPackageItem[] = [
+  { concept: 'topup_10k', label: '+10.000 respuestas IA (no vencen)', amount_cop: 50_000, credits_to_add: 10_000 },
+  { concept: 'topup_20k', label: '+20.000 respuestas IA (no vencen)', amount_cop: 100_000, credits_to_add: 20_000, badge: 'Más elegido' },
+  { concept: 'topup_50k', label: '+50.000 respuestas IA (no vencen)', amount_cop: 250_000, credits_to_add: 50_000 },
+];
 
 const CANCEL_REASONS: { value: string; label: string }[] = [
   { value: 'precio', label: 'Es muy caro' },
@@ -61,6 +72,10 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   plans: Plan[] = [];
   wompiTerms: WompiTerms | null = null;
   results: BusinessResults | null = null;
+  credits: CreditSummary | null = null;
+  buyingConcept: string | null = null;
+  orderMessage = '';
+  orderError = '';
 
   showMethodForm = false;
   selectedPlanSlug = '';
@@ -87,6 +102,9 @@ export class MyPlanComponent implements OnInit, OnDestroy {
       return;
     }
     const requestedPlan = this.route.snapshot.queryParamMap.get('plan');
+    const orderDone = this.route.snapshot.queryParamMap.get('order') === 'done';
+    const orderRef = this.route.snapshot.queryParamMap.get('ref');
+    const orderTxId = this.route.snapshot.queryParamMap.get('id');
 
     this.sub = combineLatest([this.session.ready$, this.session.user$])
       .pipe(
@@ -99,6 +117,9 @@ export class MyPlanComponent implements OnInit, OnDestroy {
           return;
         }
         this.load(requestedPlan);
+        if (orderDone && orderRef) {
+          this.confirmOrderReturn(orderRef, orderTxId);
+        }
       });
   }
 
@@ -110,11 +131,114 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   private load(requestedPlan: string | null): void {
     this.billing.getConfig().subscribe((cfg) => (this.config = cfg));
     this.billing.getResults().subscribe((results) => (this.results = results));
+    this.reloadCredits();
     this.plansService.listPublicPlans().subscribe((plans) => {
       this.plans = plans;
       this.applyRequestedPlan(requestedPlan);
     });
     this.reloadSubscription(() => this.applyRequestedPlan(requestedPlan));
+  }
+
+  private reloadCredits(): void {
+    this.billing.getCredits(30).subscribe((data) => {
+      this.credits = data;
+    });
+  }
+
+  get topupPackages(): TopupPackageItem[] {
+    return this.credits?.packages?.length ? this.credits.packages : DEFAULT_TOPUP_PACKAGES;
+  }
+
+  get planCreditsPct(): number {
+    if (!this.credits || !this.credits.plan_credits_limit) return 0;
+    return Math.max(0, Math.min(100, Math.round((this.credits.plan_credits / this.credits.plan_credits_limit) * 100)));
+  }
+
+  formatNum(value: number | null | undefined): string {
+    return Math.round(value ?? 0).toLocaleString('es-CO');
+  }
+
+  txTypeLabel(type: string): string {
+    switch (type) {
+      case 'monthly_reset':
+        return 'Reinicio mensual';
+      case 'topup_purchase':
+        return 'Recarga prepago';
+      case 'manual_adjustment':
+        return 'Ajuste soporte';
+      default:
+        return 'Consumo IA';
+    }
+  }
+
+  buyTopup(concept: string): void {
+    if (this.buyingConcept) return;
+    this.buyingConcept = concept;
+    this.orderError = '';
+    this.orderMessage = '';
+    this.billing.createOrder(concept).subscribe({
+      next: (session) => {
+        const params = new URLSearchParams({
+          'public-key': session.public_key,
+          currency: session.currency,
+          'amount-in-cents': String(session.amount_in_cents),
+          reference: session.reference,
+          'signature:integrity': session.integrity_signature,
+          'redirect-url': session.redirect_url,
+          'customer-data:email': session.customer_email,
+          'customer-data:full-name': session.customer_name,
+        });
+        window.location.assign(`${WOMPI_WEB_CHECKOUT}?${params.toString()}`);
+      },
+      error: (err) => {
+        this.buyingConcept = null;
+        this.orderError = err?.error?.detail || 'No pudimos iniciar el pago con Wompi. Intenta de nuevo.';
+      },
+    });
+  }
+
+  private confirmOrderReturn(reference: string, txId: string | null): void {
+    this.orderMessage = 'Confirmando tu recarga con Wompi…';
+    if (txId) {
+      this.billing.syncOrder(reference, txId).subscribe({
+        next: (st) => this.handleOrderStatus(st, 0),
+        error: () => this.pollOrderStatus(reference, 0),
+      });
+      return;
+    }
+    this.pollOrderStatus(reference, 0);
+  }
+
+  private pollOrderStatus(reference: string, attempt: number): void {
+    if (this.destroyed || attempt >= 12) {
+      this.orderMessage = 'Pago recibido. Tus créditos se acreditarán en cuanto Wompi confirme.';
+      return;
+    }
+    this.billing.getOrderStatus(reference).subscribe({
+      next: (st) => this.handleOrderStatus(st, attempt),
+      error: () => {
+        window.setTimeout(() => this.pollOrderStatus(reference, attempt + 1), 2500);
+      },
+    });
+  }
+
+  private handleOrderStatus(st: PaymentOrderStatus, attempt: number): void {
+    if (st.status === 'approved') {
+      this.orderMessage = st.credits_to_add
+        ? `¡Listo! Sumamos +${this.formatNum(st.credits_to_add)} respuestas a tu bolsa y tu IA está activa.`
+        : '¡Pago aprobado! Tu suscripción quedó activa.';
+      this.reloadCredits();
+      this.reloadSubscription();
+      return;
+    }
+    if (st.status === 'declined') {
+      this.orderMessage = '';
+      this.orderError = st.failure_reason
+        ? `El pago fue rechazado: ${st.failure_reason}`
+        : 'El pago no fue aprobado por Wompi. Puedes intentar de nuevo.';
+      return;
+    }
+    window.setTimeout(() => this.pollOrderStatus(st.reference, attempt + 1), 2500);
   }
 
   private applyRequestedPlan(requestedPlan: string | null): void {

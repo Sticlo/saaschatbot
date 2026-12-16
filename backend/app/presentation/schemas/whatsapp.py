@@ -229,3 +229,19 @@ class ConversationLiveSyncResponse(BaseModel):
     conversation_id: uuid.UUID
     messages: list[MessageResponse]
     conversation: Optional[ConversationResponse] = None
+
+
+class WhatsAppMetaTemplateCreate(BaseModel):
+    """Plantilla de WhatsApp que la app crea en el WABA del negocio (permiso whatsapp_business_management)."""
+
+    name: str = Field(..., min_length=1, max_length=512, pattern=r"^[a-z0-9_]+$")
+    category: Literal["UTILITY", "MARKETING"] = "UTILITY"
+    language: str = Field("es", min_length=2, max_length=10)
+    body_text: str = Field(..., min_length=1, max_length=1024)
+
+
+class WhatsAppMetaTemplateResponse(BaseModel):
+    id: str
+    name: str
+    status: str
+    category: str

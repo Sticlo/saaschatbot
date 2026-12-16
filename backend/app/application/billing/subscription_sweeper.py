@@ -5,6 +5,7 @@ import threading
 from typing import Optional
 
 from app.application.billing.auto_renew_service import process_auto_renewals
+from app.application.billing.credit_service import sweep_credit_cycles
 from app.application.billing.subscription_service import expire_lapsed_subscriptions
 from app.application.platform.daily_radar import send_daily_radar
 from app.application.results.monthly_report import send_monthly_reports
@@ -25,10 +26,13 @@ def _loop() -> None:
             with SessionLocal() as db:
                 renewals = process_auto_renewals(db)
                 expired = expire_lapsed_subscriptions(db)
+                credits_sweep = sweep_credit_cycles(db)
             if any(renewals.values()):
                 log.info("Cobro automático: %s", renewals)
             if expired:
                 log.info("Suscripciones vencidas marcadas: %s", expired)
+            if any(credits_sweep.values()):
+                log.info("Ciclos de créditos procesados: %s", credits_sweep)
         except Exception:
             log.exception("Error revisando suscripciones vencidas")
         try:

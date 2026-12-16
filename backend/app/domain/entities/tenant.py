@@ -4,12 +4,12 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.persistence.database import Base
-from app.domain.entities.enums import TenantPlan, WhatsAppStatus
+from app.domain.entities.enums import BillingCycle, PlanStatus, TenantPlan, WhatsAppStatus
 
 
 class Tenant(Base):
@@ -46,6 +46,32 @@ class Tenant(Base):
     lead_phone: Mapped[Optional[str]] = mapped_column(String(15), nullable=True, index=True)
     # UTM y referido con los que llegó al registrarse.
     signup_attribution: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # Suscripción + bolsa de créditos de IA (20.000/mes + recargas que no vencen).
+    plan_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=PlanStatus.ACTIVE.value, server_default=PlanStatus.ACTIVE.value
+    )
+    billing_cycle: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=BillingCycle.MONTHLY.value, server_default=BillingCycle.MONTHLY.value
+    )
+    current_period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Próximo reinicio mensual de los 20.000 créditos del plan (clave para ciclos trimestral/anual).
+    credits_reset_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    plan_credits: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=20000, server_default="20000"
+    )
+    topup_credits: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    alert_80_sent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    alert_0_sent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # False = Modo Legado (shadow mode): registra consumo real pero jamás bloquea la IA ni envía alertas.
+    enforce_credits: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

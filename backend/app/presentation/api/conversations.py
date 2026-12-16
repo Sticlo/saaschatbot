@@ -7,7 +7,8 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
+from pydantic import TypeAdapter
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
@@ -52,6 +53,21 @@ from app.shared.core.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 log = logging.getLogger(__name__)
+
+# La lista de un negocio grande son miles de chats: se serializa una sola vez (en Rust) en vez de
+# validarla otra vez con response_model, que duplicaba tiempo y memoria en cada llamada.
+_CONVERSATION_LIST_ADAPTER = TypeAdapter(list[ConversationResponse])
+# Consultar a Evolution por todos los contactos/chats es caro: una vez cada 5 min por instancia basta.
+_NAMES_API_MIN_INTERVAL_SECONDS = 300
+
+
+def _names_api_allowed(instance_name: str) -> bool:
+    try:
+        from app.infrastructure.cache.redis_client import get_redis
+
+        return bool(get_redis().set(f"conv:names_api:{instance_name}", "1", nx=True, ex=_NAMES_API_MIN_INTERVAL_SECONDS))
+    except Exception:
+        return True
 
 
 def _pause_ai_before_human_send(db: Session, tenant_id: uuid.UUID, conversation: Conversation, *, reason: str) -> None:
@@ -281,7 +297,7 @@ def list_conversations(
     if visible:
         conv_ids = [r.id for r in visible]
         last_rows = (
-            db.query(Message.conversation_id, Message.created_at, Message.body)
+            db.query(Message.conversation_id, Message.created_at, func.left(Message.body, 80))
             .filter(Message.tenant_id == current.tenant_id, Message.conversation_id.in_(conv_ids))
             .distinct(Message.conversation_id)
             .order_by(Message.conversation_id, Message.created_at.desc())
@@ -334,7 +350,9 @@ def list_conversations(
             )
             if cache_fixed:
                 db.commit()
-            names_lookup = build_contact_names_lookup(session.instance_name, use_api=True)
+            names_lookup = build_contact_names_lookup(
+                session.instance_name, use_api=_names_api_allowed(session.instance_name)
+            )
             names_fixed = apply_names_lookup_to_conversations(
                 placeholders,
                 names_lookup,
@@ -368,7 +386,10 @@ def list_conversations(
                 users_by_id=users_by_id,
             )
         )
-    return responses
+    return Response(
+        content=_CONVERSATION_LIST_ADAPTER.dump_json(responses),
+        media_type="application/json",
+    )
 
 
 @router.get("/{conversation_id}/messages", response_model=list[MessageResponse])

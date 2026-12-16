@@ -83,6 +83,13 @@ from app.application.ai.ai_usage_service import (
     increment_daily_classify_count,
     increment_daily_reply_count,
 )
+from app.application.billing.credit_service import (
+    MULTIMODAL_CREDIT_COST,
+    TEXT_CREDIT_COST,
+    can_process_ai,
+    deduct_credits,
+    handle_credits_exhausted,
+)
 from app.application.billing.tenant_profile_service import get_or_create_tenant_profile
 from app.application.platform.incidents import record_incident
 from app.application.platform.tenant_overrides import feature_allowed
@@ -132,6 +139,8 @@ NO_INTEREST_REPLY = (
 # fallo un «ya te confirmo» como lo diría una persona, y si sigue caída el chat pasa al dueño
 # como cualquier traspaso a humano.
 OUTAGE_RETRY_DELAYS_SECONDS = (20, 60, 180)
+# WhatsApp reconectando: la respuesta ya está lista, se reintenta el envío sin dejar el chat mudo.
+CONNECTING_RETRY_DELAYS_SECONDS = (15, 30, 60, 120)
 OUTAGE_STATE_TTL_SECONDS = 3600
 HOLDING_REPLY_COOLDOWN_SECONDS = 15 * 60
 OWNER_HANDOFF_ALERT_COOLDOWN_SECONDS = 30 * 60
@@ -1307,6 +1316,21 @@ def _send_generated_reply(
                 conversation.id,
                 str(exc)[:200],
             )
+            lower = str(exc).lower()
+            if any(token in lower for token in ("conectando", "desconect", "not connected", "no connected")):
+                attempt = _bump_counter(f"ai:connretry:{message.id}")
+                if attempt is not None and attempt <= len(CONNECTING_RETRY_DELAYS_SECONDS):
+                    from app.application.ai.ai_queue_service import schedule_ai_retry
+
+                    try:
+                        schedule_ai_retry(
+                            tenant.id,
+                            conversation.id,
+                            message.id,
+                            delay_seconds=CONNECTING_RETRY_DELAYS_SECONDS[attempt - 1],
+                        )
+                    except Exception:
+                        log.exception("No se pudo reintentar el envío mientras WhatsApp conecta conv=%s", conversation.id)
             return False
         log.exception("Error enviando respuesta IA conv=%s", conversation.id)
         # Instancia borrada o sin permiso: reintentar solo gastaría otra respuesta de la IA.
@@ -2224,6 +2248,7 @@ def _process_qualify(
     session: WhatsAppSession,
     profile: Optional[TenantProfile],
     classification: Optional[dict] = None,
+    used_gemini: bool = False,
 ) -> bool:
     """Saluda, responde dudas y clasifica interés — el humano cierra la venta."""
     classification = classification or _run_classification(
@@ -2328,7 +2353,7 @@ def _process_qualify(
     increment_daily_reply_count(tenant.id)
     if remember(conversation, generated_reply.notes):
         db.flush()
-    return _deliver_reply(
+    delivered = _deliver_reply(
         db,
         tenant=tenant,
         conversation=conversation,
@@ -2339,6 +2364,15 @@ def _process_qualify(
         booking=booking,
         products=products,
     )
+    if delivered:
+        deduct_credits(
+            db,
+            tenant_id=tenant.id,
+            amount=MULTIMODAL_CREDIT_COST if used_gemini else TEXT_CREDIT_COST,
+            description="Audio/Imagen Gemini" if used_gemini else "Respuesta texto DeepSeek",
+            commit=True,
+        )
+    return delivered
 
 
 def _process_full_reply(
@@ -2350,6 +2384,7 @@ def _process_full_reply(
     session: WhatsAppSession,
     profile: Optional[TenantProfile],
     classification: dict,
+    used_gemini: bool = False,
 ) -> bool:
     category = classification.get("category", "duda")
 
@@ -2438,7 +2473,7 @@ def _process_full_reply(
     increment_daily_reply_count(tenant.id)
     if remember(conversation, generated_reply.notes):
         db.flush()
-    return _deliver_reply(
+    delivered = _deliver_reply(
         db,
         tenant=tenant,
         conversation=conversation,
@@ -2449,6 +2484,15 @@ def _process_full_reply(
         booking=booking,
         products=products,
     )
+    if delivered:
+        deduct_credits(
+            db,
+            tenant_id=tenant.id,
+            amount=MULTIMODAL_CREDIT_COST if used_gemini else TEXT_CREDIT_COST,
+            description="Audio/Imagen Gemini" if used_gemini else "Respuesta texto DeepSeek",
+            commit=True,
+        )
+    return delivered
 
 
 def process_ai_reply(
@@ -2503,6 +2547,18 @@ def process_ai_reply(
         log.info("IA skip conv=%s: %s", conversation_id, reason)
         return True
 
+    # Freno de seguridad de créditos ANTES de invocar Gemini (audio/imagen), clasificadores o DeepSeek.
+    credit_check = can_process_ai(db, tenant)
+    if not credit_check.allowed:
+        log.warning("IA bloqueada por saldo tenant=%s conv=%s: %s", tenant_id, conversation_id, credit_check.reason)
+        handle_credits_exhausted(
+            db,
+            tenant=tenant,
+            conversation=conversation,
+            reason=credit_check.reason or "Sin créditos de IA disponibles",
+        )
+        return True
+
     # Chat «nuevo» en Omitel: el asesor pudo llevar la venta en el celular y el historial
     # no llegó por webhook (LID / sync). Hidratar antes de saludar como bienvenida.
     if _is_first_contact(db, conversation_id):
@@ -2523,9 +2579,15 @@ def process_ai_reply(
 
     # «¿Qué diferencia hay?» tras dos pantallazos seguidos: los jobs de las imágenes se saltan
     # porque ya llegó otro mensaje, así que se describe todo lo que el cliente mandó en este turno.
+    used_gemini = False
     for item in _client_turn(db, message):
         if can_transcribe(item):
-            ensure_transcript(db, tenant=tenant, conversation=conversation, message=item)
+            res = ensure_transcript(db, tenant=tenant, conversation=conversation, message=item)
+            if res is not None and res != "":
+                used_gemini = True
+        elif item.transcript and (is_voice_note(item) or is_image(item)):
+            # Audio/imagen ya transcrito en un intento previo de este turno.
+            used_gemini = True
 
     profile = get_or_create_tenant_profile(db, tenant_id)
     classify_mode = is_classify_only(profile)
@@ -2564,6 +2626,16 @@ def process_ai_reply(
     db.refresh(tenant)
     if not should_ai_respond(tenant, conversation):
         return True
+    credit_check = can_process_ai(db, tenant)
+    if not credit_check.allowed:
+        log.warning("IA bloqueada por saldo tras pausa tenant=%s conv=%s", tenant_id, conversation_id)
+        handle_credits_exhausted(
+            db,
+            tenant=tenant,
+            conversation=conversation,
+            reason=credit_check.reason or "Sin créditos de IA disponibles",
+        )
+        return True
     if _owner_took_over(db, tenant=tenant, conversation=conversation):
         return True
     if not classify_mode and _step_aside_from_personal_chat(db, tenant=tenant, conversation=conversation):
@@ -2599,6 +2671,7 @@ def process_ai_reply(
             session=session,
             profile=profile,
             classification=greeting,
+            used_gemini=used_gemini,
         )
 
     classification = greeting or _run_classification(
@@ -2627,4 +2700,5 @@ def process_ai_reply(
         session=session,
         profile=profile,
         classification=classification,
+        used_gemini=used_gemini,
     )

@@ -193,6 +193,20 @@ def enqueue_ai_reply_ids(
                 tenant_id, conversation_id, message_id, conversation=conversation
             )
             return False
+        from app.application.billing.credit_service import can_process_ai, handle_credits_exhausted
+
+        credit_check = can_process_ai(db, tenant)
+        if not credit_check.allowed:
+            log.info("IA no encolada por saldo conv=%s: %s", conversation_id, credit_check.reason)
+            handle_credits_exhausted(
+                db,
+                tenant=tenant,
+                conversation=conversation,
+                reason=credit_check.reason or "Sin créditos de IA disponibles",
+            )
+            if owns_session:
+                db.commit()
+            return False
         if not allow_stale:
             from app.domain.entities import Message
 

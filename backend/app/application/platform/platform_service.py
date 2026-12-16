@@ -62,6 +62,17 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
 
+def _credits_view(db: Session, tenant: Tenant) -> dict[str, Any]:
+    from app.application.billing.credit_service import get_credit_summary
+
+    summary = get_credit_summary(db, tenant)
+    return {
+        **summary,
+        "current_period_end": _iso(summary["current_period_end"]),
+        "credits_reset_at": _iso(summary["credits_reset_at"]),
+    }
+
+
 def _subscription_view(tenant: Tenant, sub: Optional[Subscription]) -> dict[str, Any]:
     if sub is None or sub.plan is None:
         return {"status": "none", "plan_id": None, "plan_name": None}
@@ -599,6 +610,7 @@ def tenant_detail(db: Session, tenant: Tenant) -> dict[str, Any]:
             for u in users
         ],
         "subscription": _subscription_view(tenant, sub),
+        "credits": _credits_view(db, tenant),
         "usage": build_ai_usage_summary(db, tenant),
         "stats": {
             "conversations": total,
@@ -704,6 +716,9 @@ def update_tenant(
     overrides: Optional[dict[str, Any]] = None,
     reset_ai_today: bool = False,
     content_reviewed: bool = False,
+    enforce_credits: Optional[bool] = None,
+    adjust_topup_credits: Optional[int] = None,
+    reset_plan_credits: bool = False,
 ) -> list[str]:
     """Aplica los cambios y deja cada uno en el historial de la empresa con el correo de quien lo hizo."""
     changes: list[tuple[str, str, dict[str, Any]]] = []
@@ -818,6 +833,56 @@ def update_tenant(
         except Exception:
             raise PlatformError("No se pudo reiniciar el contador (Redis)") from None
         changes.append(("platform.ai_counter_reset", "Contador de IA de hoy reiniciado", {}))
+
+    if enforce_credits is not None and bool(enforce_credits) != bool(tenant.enforce_credits):
+        tenant.enforce_credits = bool(enforce_credits)
+        label = (
+            "Control de créditos activado (aplica límite de 20.000 + recargas)"
+            if tenant.enforce_credits
+            else "Modo Legado activado (shadow mode: sin pausas ni alertas de créditos)"
+        )
+        changes.append(
+            (
+                "platform.enforce_credits_changed",
+                label,
+                {"enforce_credits": tenant.enforce_credits},
+            )
+        )
+
+    if adjust_topup_credits:
+        from app.application.billing.credit_service import add_topup_credits
+        from app.domain.entities.enums import CreditTransactionType
+
+        add_topup_credits(
+            db,
+            tenant_id=tenant.id,
+            credits=int(adjust_topup_credits),
+            description=f"Ajuste manual superadmin ({admin_email})",
+            tx_type=CreditTransactionType.MANUAL_ADJUSTMENT.value,
+        )
+        changes.append(
+            (
+                "platform.topup_adjusted",
+                f"Bolsa extra ajustada en {adjust_topup_credits:+d} créditos",
+                {"delta": int(adjust_topup_credits), "topup_credits": int(tenant.topup_credits or 0)},
+            )
+        )
+
+    if reset_plan_credits:
+        from app.application.billing.credit_service import reset_monthly_plan_credits
+
+        reset_monthly_plan_credits(
+            db,
+            tenant_id=tenant.id,
+            description=f"Reinicio manual de bolsa mensual ({admin_email})",
+        )
+        changes.append(
+            (
+                "platform.plan_credits_reset",
+                "Bolsa mensual reiniciada a 20.000 créditos",
+                {"plan_credits": int(tenant.plan_credits or 0)},
+            )
+        )
 
     for action, message, details in changes:
         log_audit(

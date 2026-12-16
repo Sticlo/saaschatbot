@@ -4075,6 +4075,48 @@ a.btn#confirm-link { display: inline-flex; align-items: center; justify-content:
   box-shadow: var(--shadow);
 }
 
+/* —— Crear plantilla de Meta (diálogo con colores de Omitel) —— */
+.meta-template-dialog {
+  width: min(440px, 92vw);
+  max-width: 92vw;
+  margin: auto;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--elev-float);
+}
+.meta-template-dialog::backdrop { background: var(--overlay); }
+.meta-template-form h3 { margin: 0 0 0.35rem; font-size: 1.1rem; font-weight: 700; color: var(--text); }
+.meta-template-form > p.muted { margin: 0 0 1.1rem; font-size: 0.9rem; line-height: 1.45; color: var(--muted); }
+.meta-template-form .field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.95rem; }
+.meta-template-form .field > span { font-size: 0.85rem; color: var(--muted); }
+.meta-template-form input,
+.meta-template-form select,
+.meta-template-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--field-border);
+  background: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+}
+.meta-template-form textarea { resize: vertical; min-height: 6rem; }
+.meta-template-form input:focus,
+.meta-template-form select:focus,
+.meta-template-form textarea:focus { outline: none; border-color: #ff6b00; }
+.meta-template-form select option { background: var(--surface); color: var(--text); }
+.meta-template-form #mt-result { font-size: 0.9rem; color: var(--muted); }
+.meta-template-form #mt-error { font-size: 0.9rem; color: var(--danger); }
+.meta-template-actions { display: flex; gap: 0.6rem; margin-top: 0.4rem; }
+.meta-template-actions .btn { width: auto; flex: 1; padding: 0.65rem 1rem; }
+.meta-template-form .btn.primary { background: #ff6b00; color: #fff; }
+.meta-template-form .btn.primary:hover { background: #e85f00; }
+.meta-template-form .btn.ghost { color: var(--text); }
+
 /* —— MVP onboarding & plan status —— */
 .onboarding-banner {
   margin: 0 1rem 0.75rem;

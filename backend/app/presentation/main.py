@@ -9,7 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -36,7 +36,7 @@ from app.presentation.api.webhooks import router as webhooks_router
 from app.presentation.api.meta_webhooks import router as meta_webhooks_router
 from app.presentation.api.chatwoot_webhooks import router as chatwoot_webhooks_router
 from app.config import settings, ALLOWED_DEEPSEEK_MODEL
-from app.infrastructure.persistence.database import SessionLocal
+from app.infrastructure.persistence.database import SessionLocal, get_db
 from app.infrastructure.cache.redis_client import get_redis, redis_ping
 from app.application.billing.plan_service import ensure_default_plan
 
@@ -223,6 +223,18 @@ app.include_router(webhooks_router)
 app.include_router(meta_webhooks_router)
 app.include_router(chatwoot_webhooks_router)
 app.include_router(panel_ws_router)
+
+
+@app.post("/api/webhooks/wompi", include_in_schema=True, tags=["billing"])
+async def wompi_webhook_alias(
+    request: Request,
+    db=Depends(get_db),
+    x_event_checksum: str | None = Header(default=None, alias="X-Event-Checksum"),
+):
+    """Alias directo `/api/webhooks/wompi` -> mismo handler verificado de Wompi."""
+    from app.presentation.api.billing import wompi_webhook
+
+    return await wompi_webhook(request=request, db=db, x_event_checksum=x_event_checksum)
 
 # Monorepo: panel estático; la landing principal vive en web/site (Angular SSR)
 if PANEL_DIR.is_dir():

@@ -55,6 +55,10 @@ def relay_target(db: Session, row: AiQuestion, now: Optional[datetime] = None) -
         return None
     if not should_ai_respond(tenant, conversation):
         return None
+    from app.application.billing.credit_service import can_process_ai
+
+    if not can_process_ai(db, tenant).allowed:
+        return None
     now = now or datetime.now(timezone.utc)
     last_in = (
         db.query(Message.created_at)
@@ -110,7 +114,15 @@ def relay_answer(question_id: uuid.UUID) -> bool:
             text=text,
             source=MessageSource.BOT.value,
         )
-        db.commit()
+        from app.application.billing.credit_service import TEXT_CREDIT_COST, deduct_credits
+
+        deduct_credits(
+            db,
+            tenant_id=tenant.id,
+            amount=TEXT_CREDIT_COST,
+            description="Confirmación IA DeepSeek",
+            commit=True,
+        )
         log.info("IA le confirmó al cliente lo que respondió el dueño conv=%s", conversation.id)
         return True
     except Exception:

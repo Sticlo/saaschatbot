@@ -94,6 +94,84 @@ def test_gemini_chat_text_maps_roles_and_system(monkeypatch):
     assert payload["contents"][-1]["parts"][0]["text"] == "precio\ndel menú"
 
 
+def test_gemini_chat_text_does_not_end_with_model_turn(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(gemini_client, "is_configured", lambda: True)
+    monkeypatch.setattr(
+        gemini_client, "_post_generate", lambda *, model, payload, timeout: seen.update(payload=payload) or "ok"
+    )
+
+    gemini_client.chat_text(
+        [
+            {"role": "system", "content": "Eres el asistente"},
+            {"role": "user", "content": "buenas noches"},
+            {"role": "assistant", "content": "¡Hola! Bienvenido"},
+            {"role": "system", "content": "Responde de una a lo que pide el cliente."},
+        ]
+    )
+
+    roles = [c["role"] for c in seen["payload"]["contents"]]
+    assert roles[0] == "user"
+    assert roles[-1] == "user"
+    assert "Responde de una" in seen["payload"]["systemInstruction"]["parts"][0]["text"]
+
+
+def test_unexpected_deepseek_error_still_uses_gemini(monkeypatch, providers, captured_alerts):
+    def boom(*_a, **_kw):
+        providers["deepseek"] += 1
+        raise AttributeError("'NoneType' object has no attribute 'get'")
+
+    monkeypatch.setattr(deepseek_client, "chat_completion", boom)
+    monkeypatch.setattr(gemini_client, "chat_text", lambda *_a, **_kw: "respuesta de respaldo")
+
+    assert ai_text_provider.chat_completion([{"role": "user", "content": "hola"}]) == "respuesta de respaldo"
+    assert providers["deepseek"] == 1
+
+
+def test_gemini_transient_failure_retries_once(monkeypatch, providers, captured_alerts):
+    monkeypatch.setattr(deepseek_client, "chat_completion", _failing_deepseek(providers, 503))
+    calls = {"n": 0}
+
+    def gemini_flaky(*_a, **_kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise gemini_client.GeminiError("No se pudo conectar con Gemini: timed out")
+        return "salió al segundo intento"
+
+    monkeypatch.setattr(gemini_client, "chat_text", gemini_flaky)
+
+    assert ai_text_provider.chat_completion([{"role": "user", "content": "hola"}]) == "salió al segundo intento"
+    assert calls["n"] == 2
+
+
+def test_deepseek_null_body_is_a_provider_error(monkeypatch):
+    class FakeResponse:
+        status_code = 200
+        text = "null"
+
+        def json(self):
+            return None
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(deepseek_client, "is_configured", lambda: True)
+    monkeypatch.setattr(deepseek_client.httpx, "Client", FakeClient)
+
+    with pytest.raises(DeepSeekError, match="respuesta vacía"):
+        deepseek_client.chat_completion([{"role": "user", "content": "hola"}])
+
+
 def test_alerts_are_grouped_and_report_repeats(monkeypatch):
     sent: list[dev_alerts.DevAlert] = []
     monkeypatch.setattr(settings, "ops_alerts_enabled", True)

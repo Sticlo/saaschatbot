@@ -51,6 +51,10 @@
     "subscription.activated": "Activó su plan (pago)",
     "subscription.cancelled": "Canceló su plan",
     "subscription.resumed": "Reanudó su plan",
+    "platform.enforce_credits_changed": "Cambió control de créditos",
+    "platform.topup_adjusted": "Ajustó bolsa extra de créditos",
+    "platform.plan_credits_reset": "Reinició bolsa mensual",
+    "credits.topup_purchased": "Compró recarga de créditos",
     "billing.auto_renew_authorized": "Autorizó el cobro automático",
     "billing.payment_method_removed": "Quitó su método de pago",
   };
@@ -457,6 +461,11 @@
         : sub.current_period_end ? `vence ${esc(fmtDate(sub.current_period_end))}${sub.auto_renew ? " · cobro automático" : ""}`
         : sub.is_paid ? "sin vencimiento · cortesía" : "";
 
+    const credits = d.credits || {};
+    const fmtNum = (n) => Number(n || 0).toLocaleString("es-CO");
+    const creditBadge = credits.enforce_credits
+      ? badge("Créditos activos", "ok")
+      : badge("Modo Legado (sin bloqueo)", "warn");
     el.innerHTML = `
       <h2>${esc(d.business_name)}</h2>
       <div class="admin-muted">${esc(owner?.email || "")} · ${esc(d.slug)} · creada ${esc(fmtDate(d.created_at))}</div>
@@ -464,6 +473,7 @@
         ${badge(actText, actTone)}
         ${badge(`WhatsApp: ${waText}`, waTone)}
         ${badge(subText, subTone)}
+        ${creditBadge}
         ${d.ai_global_enabled ? "" : badge("El cliente apagó la IA", "warn")}
         ${d.features.ai_replies ? "" : badge("IA pausada por ti", "warn")}
         ${d.alert_phone_set ? "" : badge("Sin teléfono de alertas", "warn")}
@@ -491,6 +501,8 @@
           <small>respuestas · ${usage.daily_classifications_used ?? 0} clasificaciones</small></div>
         <div class="admin-card"><span>Chats</span><b>${d.stats.conversations} · ${d.stats.interested} interesados</b>
           <small>${d.stats.new_conversations_7d} nuevos en 7 días · último ${esc(ago(d.stats.last_activity_at))}</small></div>
+        <div class="admin-card"><span>Créditos IA</span><b>${fmtNum(credits.plan_credits)} plan + ${fmtNum(credits.topup_credits)} extra</b>
+          <small>${credits.enforce_credits ? "Control activo" : "Modo Legado (shadow)"} · ${fmtNum(credits.usage_last_30d)} usados en 30d</small></div>
       </div>
       ${renderDisconnects(d.whatsapp_disconnects_30d)}
 
@@ -517,6 +529,18 @@
       <div class="admin-row">
         <label>Contador de IA</label>
         <button type="button" class="admin-btn admin-btn-ghost" data-action="reset-ai">Reiniciar el de hoy</button>
+      </div>
+      <div class="admin-row">
+        <label>Control de créditos (20k + recargas)</label>
+        ${credits.enforce_credits
+          ? '<button type="button" class="admin-btn admin-btn-ghost" data-action="disable-credits">Pasar a Modo Legado</button><span class="admin-muted">Activo: bloquea la IA al llegar a 0.</span>'
+          : '<button type="button" class="admin-btn" data-action="enable-credits">Activar control de créditos</button><span class="admin-muted">Modo Legado: solo mide consumo, nunca pausa la IA.</span>'}
+      </div>
+      <div class="admin-row">
+        <label for="admin-topup">Abonar créditos extra (no vencen)</label>
+        <input type="number" id="admin-topup" min="-1000000" max="1000000" placeholder="10000" />
+        <button type="button" class="admin-btn admin-btn-ghost" data-action="adjust-topup">Aplicar</button>
+        <button type="button" class="admin-btn admin-btn-ghost" data-action="reset-plan-credits">Reiniciar 20.000</button>
       </div>
 
       <h3>Funciones y límites de esta empresa</h3>
@@ -742,6 +766,21 @@
       }
       case "reset-ai":
         return patch({ reset_ai_today: true }, "Contador de IA reiniciado");
+      case "enable-credits":
+        if (!confirm(`¿Activar el control de créditos (20.000/mes + pausa segura en 0) para ${name}?`)) return;
+        return patch({ enforce_credits: true }, "Control de créditos activado");
+      case "disable-credits":
+        if (!confirm(`¿Pasar a ${name} a Modo Legado (sin pausar la IA aunque llegue a 0)?`)) return;
+        return patch({ enforce_credits: false }, "Modo Legado activado");
+      case "adjust-topup": {
+        const delta = parseInt($("admin-topup").value, 10);
+        if (!Number.isFinite(delta) || delta === 0) return toast("Escribe cuántos créditos sumar o restar", true);
+        if (!confirm(`¿Ajustar bolsa extra de ${name} en ${delta > 0 ? "+" : ""}${delta} créditos?`)) return;
+        return patch({ adjust_topup_credits: delta }, "Bolsa de créditos actualizada");
+      }
+      case "reset-plan-credits":
+        if (!confirm(`¿Reiniciar la bolsa mensual de ${name} a 20.000 créditos?`)) return;
+        return patch({ reset_plan_credits: true }, "Bolsa mensual reiniciada a 20.000");
       case "overrides":
         return patch({ overrides: collectOverrides() }, "Ajustes guardados");
       case "suspend":
