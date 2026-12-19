@@ -175,7 +175,7 @@ def create_payment_order(
 
     from app.application.billing.checkout_service import wompi_return_base_url
 
-    return_path = "/precios" if spec.is_subscription else "/mi-plan"
+    return_path = "/mi-plan"
     redirect_url = bold_return_url(return_path, reference)
 
     return {

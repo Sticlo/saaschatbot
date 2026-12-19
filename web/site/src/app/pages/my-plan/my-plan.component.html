@@ -24,7 +24,7 @@
       <article class="card plan-card">
         <div class="plan-card-top">
           <div>
-            <h2>{{ subscription.plan.name }}</h2>
+            <h2>{{ planTitle }}</h2>
             @if (subscription.plan.price_cop) {
               <p class="plan-price">{{ formatCop(subscription.plan.price_cop) }} <span>/ 30 días</span></p>
             }

@@ -28,7 +28,7 @@ import {
   waitForNequiApproval,
 } from '../../core/wompi-tokenizer';
 import { whatsappUrl } from '../../core/contact';
-import { openBoldCheckout, takePendingPayment } from '../../core/bold-checkout';
+import { clearPendingPayment, openBoldCheckout, takePendingPayment } from '../../core/bold-checkout';
 import { ShellComponent } from '../../layout/shell/shell.component';
 
 type MethodTab = 'CARD' | 'NEQUI' | 'WOMPI';
@@ -65,6 +65,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   private readonly platformId = inject(PLATFORM_ID);
   private sub?: Subscription;
   private destroyed = false;
+  private pollTimers: number[] = [];
 
   readonly cancelReasons = CANCEL_REASONS;
 
@@ -116,15 +117,15 @@ export class MyPlanComponent implements OnInit, OnDestroy {
       )
       .subscribe(([, user]) => {
         if (!user) {
-          this.router.navigate(['/login'], { queryParams: { next: '/mi-plan' } });
+          const next = `/mi-plan${window.location.search || ''}`;
+          this.router.navigate(['/login'], { queryParams: { next } });
           return;
         }
         this.load(requestedPlan);
-        const pending = takePendingPayment();
+        takePendingPayment();
         if (orderDone && orderRef) {
+          this.clearCheckoutQuery();
           this.confirmOrderReturn(orderRef, orderTxId);
-        } else if (pending) {
-          this.confirmOrderReturn(pending, null);
         }
       });
   }
@@ -132,6 +133,8 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroyed = true;
     this.sub?.unsubscribe();
+    for (const timer of this.pollTimers) window.clearTimeout(timer);
+    this.pollTimers = [];
   }
 
   private load(requestedPlan: string | null): void {
@@ -237,8 +240,24 @@ export class MyPlanComponent implements OnInit, OnDestroy {
     this.confirmOrderReturn(session.reference, null);
   }
 
+  private clearCheckoutQuery(): void {
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        checkout: null,
+        order: null,
+        ref: null,
+        id: null,
+        'bold-order-id': null,
+        'bold-tx-status': null,
+      },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
   private confirmOrderReturn(reference: string, txId: string | null): void {
-    takePendingPayment();
+    clearPendingPayment();
     this.orderMessage = 'Confirmando tu pago…';
     if (reference.startsWith('om-')) {
       this.pollCheckoutStatus(reference, 0);
@@ -255,14 +274,15 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   }
 
   private pollCheckoutStatus(reference: string, attempt: number): void {
-    if (this.destroyed || attempt >= 12) {
-      this.orderMessage = 'Si ya pagaste, tu plan se activa apenas Bold lo confirme.';
+    if (this.destroyed) return;
+    if (attempt >= 8) {
+      this.orderMessage = '';
       return;
     }
     this.billing.getCheckoutStatus(reference).subscribe({
       next: (st) => {
         if (st.status === 'approved') {
-          this.orderMessage = `¡Pago aprobado! Tu ${st.plan_name || 'plan'} está activo.`;
+          this.orderMessage = this.planActiveMessage(st.plan_slug, st.plan_name);
           this.reloadSubscription();
           this.session.refresh();
           return;
@@ -272,21 +292,32 @@ export class MyPlanComponent implements OnInit, OnDestroy {
           this.orderError = 'El pago no fue aprobado. Puedes intentar de nuevo.';
           return;
         }
-        window.setTimeout(() => this.pollCheckoutStatus(reference, attempt + 1), 2500);
+        this.schedule(() => this.pollCheckoutStatus(reference, attempt + 1));
       },
-      error: () => window.setTimeout(() => this.pollCheckoutStatus(reference, attempt + 1), 2500),
+      error: (err: { status?: number }) => {
+        if (err?.status === 404) {
+          this.orderMessage = '';
+          return;
+        }
+        this.schedule(() => this.pollCheckoutStatus(reference, attempt + 1));
+      },
     });
   }
 
   private pollOrderStatus(reference: string, attempt: number): void {
-    if (this.destroyed || attempt >= 12) {
-      this.orderMessage = 'Si ya pagaste, la recarga se acredita apenas Bold lo confirme.';
+    if (this.destroyed) return;
+    if (attempt >= 8) {
+      this.orderMessage = '';
       return;
     }
     this.billing.getOrderStatus(reference).subscribe({
       next: (st) => this.handleOrderStatus(st, attempt),
-      error: () => {
-        window.setTimeout(() => this.pollOrderStatus(reference, attempt + 1), 2500);
+      error: (err: { status?: number }) => {
+        if (err?.status === 404) {
+          this.orderMessage = '';
+          return;
+        }
+        this.schedule(() => this.pollOrderStatus(reference, attempt + 1));
       },
     });
   }
@@ -295,7 +326,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
     if (st.status === 'approved') {
       this.orderMessage = st.credits_to_add
         ? `¡Listo! Sumamos +${this.formatNum(st.credits_to_add)} respuestas a tu bolsa y tu IA está activa.`
-        : '¡Pago aprobado! Tu suscripción quedó activa.';
+        : 'Tu plan Pro está activo.';
       this.reloadCredits();
       this.reloadSubscription();
       return;
@@ -307,7 +338,15 @@ export class MyPlanComponent implements OnInit, OnDestroy {
         : 'El pago no fue aprobado. Puedes intentar de nuevo.';
       return;
     }
-    window.setTimeout(() => this.pollOrderStatus(st.reference, attempt + 1), 2500);
+    this.schedule(() => this.pollOrderStatus(st.reference, attempt + 1));
+  }
+
+  private schedule(next: () => void): void {
+    const timer = window.setTimeout(() => {
+      this.pollTimers = this.pollTimers.filter((id) => id !== timer);
+      if (!this.destroyed) next();
+    }, 2500);
+    this.pollTimers.push(timer);
   }
 
   private applyRequestedPlan(requestedPlan: string | null): void {
@@ -371,6 +410,19 @@ export class MyPlanComponent implements OnInit, OnDestroy {
 
   get priceForAuthorization(): number {
     return this.selectedPlan?.price_cop ?? this.subscription?.plan.price_cop ?? 0;
+  }
+
+  get planTitle(): string {
+    const plan = this.subscription?.plan;
+    if ((plan?.slug || '') === 'pro') return 'Pro';
+    return plan?.name || '';
+  }
+
+  private planActiveMessage(slug: string | null | undefined, name: string | null | undefined): string {
+    if ((slug || '') === 'pro' || (name || '').trim().toLowerCase() === 'normal') {
+      return 'Tu plan Pro está activo.';
+    }
+    return `Tu plan ${name || 'Pro'} está activo.`;
   }
 
   get statusLabel(): string {
@@ -572,7 +624,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
 
   private followCharge(charge: CheckoutStatus, attempt: number): void {
     if (charge.status === 'approved') {
-      this.finishSuccess(`¡Pago aprobado! Tu ${charge.plan_name || 'plan'} está activo y se renovará solo cada 30 días.`);
+      this.finishSuccess(this.planActiveMessage(charge.plan_slug, charge.plan_name));
       return;
     }
     if (charge.status === 'declined') {

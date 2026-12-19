@@ -85,7 +85,7 @@ def test_bold_order_charges_new_cycle_price(client, monkeypatch):
     assert body["provider"] == "bold"
     assert body["amount_cop"] == 200_000
     assert body["public_key"] == "identity-test"
-    assert body["redirect_url"].startswith("http://localhost:4200/precios?")
+    assert body["redirect_url"].startswith("http://localhost:4200/mi-plan?")
     expected = bold_integrity_signature(body["reference"], 200_000)
     assert body["integrity_signature"] == expected
 
@@ -101,6 +101,7 @@ def test_bold_checkout_keeps_current_plan_price(client, monkeypatch):
     assert body["provider"] == "bold"
     assert body["amount_cop"] == 200_000
     assert body["plan_slug"] == "pro"
+    assert body["redirect_url"].startswith("http://localhost:4200/mi-plan?")
 
 
 def test_only_the_test_email_pays_the_special_amount(monkeypatch):
@@ -126,6 +127,51 @@ def test_bold_webhook_ignores_unknown_reference(client, monkeypatch):
         headers={"X-Bold-Signature": _sign(raw, ""), "Content-Type": "application/json"},
     )
     assert res.status_code == 200, res.text
+
+
+@requires_db
+def test_paid_checkout_reactivates_past_due_plan(client, monkeypatch):
+    from app.application.billing import checkout_service
+    from app.domain.entities import PlanStatus, Tenant, User
+    from app.infrastructure.persistence.database import SessionLocal
+
+    monkeypatch.setattr(settings, "bold_identity_key", "identity-test")
+    monkeypatch.setattr(settings, "bold_secret_key", "secret-test")
+    email = f"bold-{uuid.uuid4().hex[:8]}@test.com"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "business_name": "Bold Reactiva",
+            "owner_name": "Dueña",
+            "email": email,
+            "password": "password123",
+            "accept_legal": True,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).one()
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
+        tenant.plan_status = PlanStatus.PAST_DUE.value
+        db.commit()
+
+    session = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "pro"}).json()
+    paid = {
+        "reference_id": session["reference"],
+        "total": session["amount_cop"],
+        "payment_status": "APPROVED",
+        "transaction_id": "tx-reactiva",
+    }
+    monkeypatch.setattr(checkout_service, "fetch_bold_voucher", lambda _ref: paid)
+    status = client.get(f"/api/v1/billing/checkout/{session['reference']}", headers=headers).json()
+    assert status["status"] == "approved"
+    assert status["plan_slug"] == "pro"
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).one()
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
+        assert tenant.plan_status == PlanStatus.ACTIVE.value
 
 
 @requires_db

@@ -7,7 +7,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
-from app.domain.entities import Plan, Subscription, SubscriptionStatus, Tenant, TenantPlan
+from app.domain.entities import Plan, PlanStatus, Subscription, SubscriptionStatus, Tenant, TenantPlan
 from app.infrastructure.cache.redis_client import cache_set, tenant_cache_key
 
 log = logging.getLogger(__name__)
@@ -192,6 +192,7 @@ def activate_paid_subscription(
 ) -> None:
     """Activa el plan pagado tras confirmación de Wompi."""
     tenant.plan = TenantPlan.PAID.value
+    tenant.plan_status = PlanStatus.ACTIVE.value
     tenant.daily_bait_limit = plan.daily_bait_limit
     subscription.plan_id = plan.id
     subscription.status = SubscriptionStatus.ACTIVE.value

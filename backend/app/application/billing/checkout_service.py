@@ -113,7 +113,7 @@ def create_checkout(
     db.add(checkout)
     db.flush()
 
-    redirect_url = bold_return_url("/precios", reference)
+    redirect_url = bold_return_url("/mi-plan", reference)
 
     return {
         "provider": "bold",

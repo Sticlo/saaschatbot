@@ -279,10 +279,7 @@ export class PricingComponent implements OnInit, OnDestroy {
       return;
     }
     window.addEventListener('pageshow', this.onPageShow);
-    const pending = takePendingPayment();
-    if (pending) {
-      this.finishCheckoutReturn(pending, null);
-    }
+    takePendingPayment();
 
     this.plansService.listPublicPlans().subscribe({
       next: (plans) => {
@@ -327,21 +324,13 @@ export class PricingComponent implements OnInit, OnDestroy {
     this.route.queryParamMap.subscribe((params) => {
       if (params.get('checkout') === 'done' || params.get('bold-order-id')) {
         const ref = params.get('ref') || params.get('bold-order-id');
-        const wompiId = params.get('id');
-        if (ref) {
-          this.finishCheckoutReturn(ref, wompiId);
-        }
-        this.router.navigate([], {
-          relativeTo: this.route,
+        void this.router.navigate(['/mi-plan'], {
           queryParams: {
-            checkout: null,
-            ref: null,
-            id: null,
-            env: null,
-            'bold-order-id': null,
-            'bold-tx-status': null,
+            checkout: 'done',
+            ref,
+            id: params.get('id'),
+            'bold-order-id': params.get('bold-order-id'),
           },
-          queryParamsHandling: 'merge',
           replaceUrl: true,
         });
         return;
@@ -597,7 +586,11 @@ export class PricingComponent implements OnInit, OnDestroy {
     });
     this.checkoutLoading = false;
     this.activePlanSlug = null;
-    this.finishCheckoutReturn(session.reference, null);
+    takePendingPayment();
+    void this.router.navigate(['/mi-plan'], {
+      queryParams: { checkout: 'done', ref: session.reference },
+      replaceUrl: true,
+    });
   }
 
   private finishCheckoutReturn(reference: string, wompiTransactionId: string | null): void {

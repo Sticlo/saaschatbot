@@ -76,6 +76,10 @@ export function takePendingPayment(): string | null {
   return reference;
 }
 
+export function clearPendingPayment(): void {
+  sessionStorage.removeItem(PENDING_KEY);
+}
+
 function checkoutClosed(): Promise<void> {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -86,11 +90,6 @@ function checkoutClosed(): Promise<void> {
         seen = true;
       }
       if (seen && !open) {
-        window.clearInterval(timer);
-        resolve();
-        return;
-      }
-      if (!seen && Date.now() - started > 8000) {
         window.clearInterval(timer);
         resolve();
         return;
