@@ -93,7 +93,7 @@
           } @else if (subscription.is_paid && !subscription.cancel_at_period_end) {
             <div>
               <dt>Renovación</dt>
-              <dd>Manual: activa el cobro automático para no tener que acordarte.</dd>
+              <dd>Manual: renuevas el plan cuando quieras desde aquí o desde Precios.</dd>
             </div>
           }
         </dl>
@@ -145,161 +145,15 @@
           <a class="btn btn-primary" [href]="manualActivationHref" target="_blank" rel="noopener noreferrer">
             Activar por WhatsApp
           </a>
-        } @else if (!autoRenewAvailable) {
+        } @else {
           <p class="muted">
-            El cobro es manual en Bold. Puedes pagar o renovar desde
-            <a routerLink="/precios">Precios</a>.
+            Pagas en Bold con Nequi, PSE o tarjeta. Omitel no guarda los datos de tu pago.
           </p>
-        } @else if (!showMethodForm) {
-          @if (subscription.payment_method_label) {
-            <p class="method-chip">
-              <span class="method-icon" aria-hidden="true">{{ subscription.payment_method_type === 'NEQUI' ? 'N' : '▭' }}</span>
-              {{ subscription.payment_method_label }}
-              @if (subscription.auto_renew) {
-                <span class="muted">· cobro automático activo</span>
-              }
-            </p>
-          } @else {
-            <p class="muted">No tienes un medio de pago guardado.</p>
-            <button type="button" class="btn btn-primary" (click)="openMethodForm()">
-              Activar cobro automático
+          @if (!subscription.is_paid) {
+            <button type="button" class="btn btn-primary" [disabled]="!!buyingConcept" (click)="renewPlan()">
+              {{ buyingConcept === 'renew' ? 'Abriendo pago…' : 'Pagar ' + formatCop(subscription.plan.price_cop) }}
             </button>
           }
-        } @else {
-          <form class="method-form" (ngSubmit)="submitMethod()" novalidate>
-            <p class="secure-banner">
-              <span aria-hidden="true">🔒</span>
-              <span>
-                <strong>Pago procesado por Wompi</strong> (Grupo Bancolombia). Los datos de tu tarjeta o Nequi van
-                cifrados directo a Wompi: Omitel nunca los ve ni los guarda.
-              </span>
-            </p>
-            @if (chargesNow || !subscription.is_paid) {
-              <fieldset class="plan-picker" [disabled]="processing">
-                <legend>Plan</legend>
-                @for (plan of plans; track plan.slug) {
-                  <label class="plan-option" [class.selected]="selectedPlanSlug === plan.slug">
-                    <input type="radio" name="plan" [value]="plan.slug" [(ngModel)]="selectedPlanSlug" />
-                    <span class="plan-option-name">{{ plan.name }}</span>
-                    <span class="plan-option-price">{{ formatCop(plan.price_cop) }} / 30 días</span>
-                  </label>
-                }
-              </fieldset>
-            }
-
-            <div class="tabs" role="tablist">
-              <button type="button" role="tab" [class.active]="tab === 'CARD'" [attr.aria-selected]="tab === 'CARD'"
-                [disabled]="processing" (click)="tab = 'CARD'">Tarjeta</button>
-              <button type="button" role="tab" [class.active]="tab === 'NEQUI'" [attr.aria-selected]="tab === 'NEQUI'"
-                [disabled]="processing" (click)="tab = 'NEQUI'">Nequi</button>
-              @if (chargesNow) {
-                <button type="button" role="tab" [class.active]="payInWompi" [attr.aria-selected]="payInWompi"
-                  [disabled]="processing" (click)="tab = 'WOMPI'">PSE y más</button>
-              }
-            </div>
-
-            @if (payInWompi) {
-              <div class="wompi-other">
-                <p>
-                  Paga en la <strong>página oficial de Wompi</strong> con el medio que prefieras:
-                </p>
-                <ul class="method-chips">
-                  <li>PSE (todos los bancos)</li>
-                  <li>Transferencia Bancolombia</li>
-                  <li>Daviplata</li>
-                  <li>Nequi</li>
-                  <li>Tarjeta</li>
-                </ul>
-                <p class="hint">
-                  Este pago activa 30 días y <strong>no se renueva solo</strong>. Te avisamos por correo 3 días antes de
-                  que venza para que renueves.
-                </p>
-                <a class="btn btn-primary" routerLink="/precios" [queryParams]="{ plan: selectedPlanSlug, once: 1 }">
-                  Ir a pagar en Wompi · {{ formatCop(priceForAuthorization) }}
-                </a>
-              </div>
-            } @else if (tab === 'CARD') {
-              <div class="fields">
-                <label class="field-wide">
-                  Número de la tarjeta
-                  <input name="cardNumber" inputmode="numeric" autocomplete="cc-number" placeholder="4242 4242 4242 4242"
-                    [(ngModel)]="cardNumber" (input)="formatCardNumber()" [disabled]="processing" />
-                </label>
-                <label class="field-wide">
-                  Nombre como aparece en la tarjeta
-                  <input name="cardHolder" autocomplete="cc-name" [(ngModel)]="cardHolder" [disabled]="processing" />
-                </label>
-                <label>
-                  Vence (MM/AA)
-                  <input name="cardExpiry" inputmode="numeric" autocomplete="cc-exp" placeholder="08/28"
-                    [(ngModel)]="cardExpiry" (input)="formatExpiry()" [disabled]="processing" />
-                </label>
-                <label>
-                  CVC
-                  <input name="cardCvc" inputmode="numeric" autocomplete="cc-csc" maxlength="4" placeholder="123"
-                    [(ngModel)]="cardCvc" [disabled]="processing" />
-                </label>
-              </div>
-            } @else {
-              <div class="fields">
-                <label class="field-wide">
-                  Celular Nequi
-                  <input name="nequiPhone" inputmode="tel" autocomplete="tel-national" placeholder="300 123 4567"
-                    [(ngModel)]="nequiPhone" [disabled]="processing" />
-                </label>
-                <p class="hint field-wide">
-                  Te llegará una notificación a la app Nequi para autorizar los cobros a Omitel.
-                </p>
-              </div>
-            }
-
-            @if (phase === 'nequi_waiting') {
-              <p class="notice notice-info" role="status">
-                Abre tu app Nequi y aprueba la suscripción. Esperamos hasta 3 minutos.
-              </p>
-            }
-
-            @if (!payInWompi) {
-            <div class="consents">
-              <label class="check">
-                <input type="checkbox" name="acceptAutoRenew" [(ngModel)]="acceptAutoRenew" [disabled]="processing" />
-                <span>
-                  Autorizo a Omitel a cobrar automáticamente <strong>{{ formatCop(priceForAuthorization) }}</strong>
-                  cada 30 días a este medio de pago hasta que cancele. Recibiré un aviso por correo antes de cada
-                  cobro y puedo cancelar en cualquier momento desde Mi plan, según los
-                  <a routerLink="/terminos" fragment="planes" target="_blank" rel="noopener">Términos</a>.
-                </span>
-              </label>
-              <label class="check">
-                <input type="checkbox" name="acceptWompi" [(ngModel)]="acceptWompi" [disabled]="processing" />
-                <span>
-                  Acepto los
-                  <a [href]="wompiTerms?.acceptance_permalink || 'https://wompi.com'" target="_blank" rel="noopener">términos de uso de Wompi</a>
-                  y la
-                  <a [href]="wompiTerms?.personal_data_permalink || 'https://wompi.com'" target="_blank" rel="noopener">autorización de tratamiento de datos de Wompi</a>,
-                  la pasarela que procesa el pago.
-                </span>
-              </label>
-            </div>
-            }
-
-            @if (error) {
-              <p class="notice notice-error" role="alert">{{ error }}</p>
-            }
-
-            @if (!payInWompi || subscription.payment_method_label || subscription.is_paid) {
-              <div class="form-actions">
-                @if (!payInWompi) {
-                  <button type="submit" class="btn btn-primary" [disabled]="processing">{{ submitLabel }}</button>
-                }
-                @if (subscription.payment_method_label || subscription.is_paid) {
-                  <button type="button" class="btn btn-ghost" [disabled]="processing" (click)="closeMethodForm()">
-                    Cancelar
-                  </button>
-                }
-              </div>
-            }
-          </form>
         }
       </article>
 

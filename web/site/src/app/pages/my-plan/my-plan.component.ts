@@ -317,12 +317,6 @@ export class MyPlanComponent implements OnInit, OnDestroy {
     if (!this.selectedPlanSlug) {
       this.selectedPlanSlug = wanted;
     }
-    if (requestedPlan && (!this.subscription.is_paid || requestedPlan !== this.subscription.plan.slug)) {
-      this.openMethodForm();
-    }
-    if (!this.subscription.is_paid && !this.subscription.payment_method_label) {
-      this.openMethodForm();
-    }
   }
 
   /** Plan pagado a mano (sin cobro automático) en su última semana: renovar en la página de Wompi. */
@@ -357,7 +351,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   }
 
   get autoRenewAvailable(): boolean {
-    return !!this.config?.auto_renew_enabled && !!this.config?.public_key && !!this.config?.api_base;
+    return false;
   }
 
   get selectedPlan(): Plan | undefined {
