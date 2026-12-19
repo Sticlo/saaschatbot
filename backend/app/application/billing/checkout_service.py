@@ -74,12 +74,21 @@ def create_checkout(
         )
 
     plan = get_plan_by_slug(db, plan_slug)
-    if plan is None or not plan.is_public:
-        raise CheckoutError("Plan no disponible")
-
     subscription = get_tenant_subscription(db, tenant.id)
     if subscription is None:
         raise CheckoutError("Suscripción no encontrada")
+
+    from app.application.billing.plan_price import is_legacy_plan, is_legacy_price_email, tenant_owner_email
+
+    owner_email = tenant_owner_email(db, tenant.id) or user.email
+    legacy_renewal = (
+        plan is not None
+        and is_legacy_plan(plan)
+        and is_legacy_price_email(owner_email)
+        and subscription.plan_id == plan.id
+    )
+    if plan is None or (not plan.is_public and not legacy_renewal):
+        raise CheckoutError("Plan no disponible")
 
     period_end = subscription.current_period_end
     renewal_window_open = period_end is None or (
@@ -96,7 +105,9 @@ def create_checkout(
 
     from app.application.billing.bold_service import charge_amount_cop
 
-    amount_cop = charge_amount_cop(user.email, plan.price_cop)
+    from app.application.billing.plan_price import monthly_price_for_tenant
+
+    amount_cop = charge_amount_cop(user.email, monthly_price_for_tenant(db, tenant.id, plan))
     amount_in_cents = cop_to_wompi_cents(amount_cop)
     reference = new_reference(tenant.id)
     integrity_signature = bold_integrity_signature(reference, amount_cop)
@@ -201,6 +212,17 @@ def fulfill_checkout(
         wompi_transaction_id=wompi_transaction_id,
         period_start=period_start,
         period_end=period_end,
+    )
+    from app.application.billing.credit_service import apply_paid_plan_quota
+    from app.application.billing.plan_price import is_legacy_plan, is_legacy_price_email, tenant_owner_email
+
+    apply_paid_plan_quota(
+        db,
+        tenant=tenant,
+        plan=plan,
+        description=f"Activación {plan.name}",
+        next_reset_at=now + timedelta(days=30),
+        legacy=is_legacy_price_email(tenant_owner_email(db, tenant.id)) and is_legacy_plan(plan),
     )
 
     log_audit(

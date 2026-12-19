@@ -22,6 +22,7 @@ from app.application.billing.checkout_service import (
     new_reference,
     transaction_matches_checkout,
 )
+from app.application.billing.plan_price import monthly_price_for_tenant
 from app.application.billing.plan_service import get_plan_by_slug
 from app.application.billing.subscription_service import CHARGE_LEAD, subscription_is_paid, trial_has_expired
 from app.application.billing.tenant_service import log_audit
@@ -205,7 +206,7 @@ def save_payment_method(
         details={
             "payment_method": label,
             "plan_slug": plan.slug,
-            "amount_cop": plan.price_cop,
+            "amount_cop": monthly_price_for_tenant(db, tenant.id, plan),
             "interval_days": 30,
             "wompi_payment_source_id": source_id,
         },
@@ -238,7 +239,7 @@ def _charge(
 ) -> PaymentCheckout:
     owner = _owner(db, subscription.tenant_id)
     email = owner.email.lower() if owner else ""
-    amount_in_cents = cop_to_wompi_cents(plan.price_cop)
+    amount_in_cents = cop_to_wompi_cents(monthly_price_for_tenant(db, subscription.tenant_id, plan))
     checkout = PaymentCheckout(
         tenant_id=subscription.tenant_id,
         plan_id=plan.id,
@@ -479,7 +480,7 @@ def _send_reminders(db: Session, now: datetime) -> int:
             title="Aviso de cobro automático",
             paragraphs=[
                 *_value_lines(db, subscription.tenant_id, now),
-                f"El {format_date(end - CHARGE_LEAD)} cobraremos {format_cop(plan.price_cop)} a "
+                f"El {format_date(end - CHARGE_LEAD)} cobraremos {format_cop(monthly_price_for_tenant(db, subscription.tenant_id, plan))} a "
                 f"{subscription.payment_method_label or 'tu medio de pago'} para renovar tu {plan.name} por 30 días más.",
                 "No tienes que hacer nada. Si prefieres no renovar, puedes cancelar desde Mi plan antes de esa fecha.",
             ],
@@ -520,7 +521,7 @@ def _send_manual_renewal_reminders(db: Session, now: datetime) -> int:
             paragraphs=[
                 *_value_lines(db, subscription.tenant_id, now),
                 f"Tu {plan.name} está activo hasta el {format_date(end)}. Para que la IA siga respondiendo a tus "
-                f"clientes, renueva por {format_cop(plan.price_cop)} desde Mi plan: puedes pagar con PSE, "
+                f"clientes, renueva por {format_cop(monthly_price_for_tenant(db, subscription.tenant_id, plan))} desde Mi plan: puedes pagar con PSE, "
                 "Bancolombia, Daviplata, Nequi o tarjeta en la página de Wompi.",
                 "Si activas el cobro automático con tarjeta o Nequi, no tendrás que acordarte cada mes.",
             ],
@@ -632,6 +633,12 @@ def _reconcile_pending(db: Session, now: datetime) -> int:
     return resolved
 
 
+def _reconcile_bold_pending(db: Session, now: datetime) -> int:
+    from app.application.billing.bold_reconcile import reconcile_recent_bold_payments
+
+    return reconcile_recent_bold_payments(db, older_than=now - PENDING_SYNC_AFTER)
+
+
 def _end_cancelled_periods(db: Session, now: datetime) -> int:
     ending = (
         db.query(Subscription)
@@ -739,7 +746,7 @@ def _end_expired_trials(db: Session, now: datetime) -> int:
                     if whatsapp_released
                     else []
                 ),
-                f"Activa el {plan.name} por {format_cop(plan.price_cop)} al mes y sigue vendiendo donde lo dejaste: "
+                f"Activa el {plan.name} por {format_cop(monthly_price_for_tenant(db, subscription.tenant_id, plan))} al mes y sigue vendiendo donde lo dejaste: "
                 "tus chats, atajos y configuración siguen guardados.",
             ],
             cta="Activar mi plan",
@@ -755,6 +762,7 @@ def process_auto_renewals(db: Session, now: Optional[datetime] = None) -> dict[s
         ("trial_whatsapp_released", _release_lapsed_trial_whatsapp),
         ("ended", _end_cancelled_periods),
         ("reconciled", _reconcile_pending),
+        ("reconciled_bold", _reconcile_bold_pending),
         ("reminded", _send_reminders),
         ("reminded_manual", _send_manual_renewal_reminders),
     ]

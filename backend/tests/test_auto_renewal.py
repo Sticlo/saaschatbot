@@ -212,7 +212,7 @@ def test_trial_card_charges_first_month_and_records_authorization(client: TestCl
     assert 29 <= days <= 30
 
     assert len(_charges_for(wompi, tenant_id)) == 1
-    assert _charges_for(wompi, tenant_id)[0]["amount_in_cents"] == 200_000 * 100
+    assert _charges_for(wompi, tenant_id)[0]["amount_in_cents"] == 290_000 * 100
     assert _charges_for(wompi, tenant_id)[0]["source_type"] == "CARD"
 
     with SessionLocal() as db:
@@ -221,7 +221,7 @@ def test_trial_card_charges_first_month_and_records_authorization(client: TestCl
             .filter(AuditLog.tenant_id == uuid.UUID(tenant_id), AuditLog.action == "billing.auto_renew_authorized")
             .one()
         )
-        assert audit.details["amount_cop"] == 200_000
+        assert audit.details["amount_cop"] == 290_000
         assert audit.details["payment_method"] == "VISA •••• 4242"
         assert audit.ip_address
     assert any("Recibimos tu pago" in mail["subject"] for mail in _mails_for(emails, email))
@@ -386,7 +386,7 @@ def test_reminder_is_sent_once_per_period(client: TestClient, wompi, emails):
     _run_sweep()
     reminders = [mail for mail in _mails_for(emails, email) if "Pronto renovamos" in mail["subject"]]
     assert len(reminders) == 1
-    assert "$200.000" in reminders[0]["paragraphs"][0]
+    assert "$199.000" in reminders[0]["paragraphs"][0]
     assert "VISA •••• 4242" in reminders[0]["paragraphs"][0]
     assert _charges_for(wompi, tenant_id) == []
 

@@ -126,7 +126,9 @@ def _plan_price(db: Session, tenant: Tenant) -> Optional[int]:
 
     subscription = get_tenant_subscription(db, tenant.id)
     if subscription is not None and subscription.plan is not None:
-        return subscription.plan.price_cop or None
+        from app.application.billing.plan_price import monthly_price_for_tenant
+
+        return monthly_price_for_tenant(db, tenant.id, subscription.plan) or None
     try:
         return get_default_plan(db).price_cop or None
     except RuntimeError:

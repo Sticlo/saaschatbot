@@ -66,6 +66,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   private sub?: Subscription;
   private destroyed = false;
   private pollTimers: number[] = [];
+  private subscriptionLoad = 0;
 
   readonly cancelReasons = CANCEL_REASONS;
 
@@ -121,11 +122,16 @@ export class MyPlanComponent implements OnInit, OnDestroy {
           this.router.navigate(['/login'], { queryParams: { next } });
           return;
         }
-        this.load(requestedPlan);
-        takePendingPayment();
+        const pendingRef = takePendingPayment();
+        const settleRef = orderDone && orderRef ? orderRef : pendingRef;
+        this.load(requestedPlan, () => {
+          if (!settleRef) this.reconcileOpenPayments();
+        });
         if (orderDone && orderRef) {
           this.clearCheckoutQuery();
-          this.confirmOrderReturn(orderRef, orderTxId);
+        }
+        if (settleRef) {
+          this.settlePaymentReturn(settleRef, orderTxId);
         }
       });
   }
@@ -137,7 +143,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
     this.pollTimers = [];
   }
 
-  private load(requestedPlan: string | null): void {
+  private load(requestedPlan: string | null, after?: () => void): void {
     this.billing.getConfig().subscribe((cfg) => (this.config = cfg));
     this.billing.getResults().subscribe((results) => (this.results = results));
     this.reloadCredits();
@@ -145,7 +151,10 @@ export class MyPlanComponent implements OnInit, OnDestroy {
       this.plans = plans;
       this.applyRequestedPlan(requestedPlan);
     });
-    this.reloadSubscription(() => this.applyRequestedPlan(requestedPlan));
+    this.reloadSubscription(() => {
+      this.applyRequestedPlan(requestedPlan);
+      after?.();
+    });
   }
 
   private reloadCredits(): void {
@@ -237,7 +246,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
       customerName: session.customer_name,
     });
     this.buyingConcept = null;
-    this.confirmOrderReturn(session.reference, null);
+    this.settlePaymentReturn(session.reference, null);
   }
 
   private clearCheckoutQuery(): void {
@@ -256,9 +265,10 @@ export class MyPlanComponent implements OnInit, OnDestroy {
     });
   }
 
-  private confirmOrderReturn(reference: string, txId: string | null): void {
+  /** Consulta el cobro sin anunciar nada hasta saber si Bold lo aprobó o lo rechazó. */
+  private settlePaymentReturn(reference: string, txId: string | null): void {
     clearPendingPayment();
-    this.orderMessage = 'Confirmando tu pago…';
+    this.orderMessage = '';
     if (reference.startsWith('om-')) {
       this.pollCheckoutStatus(reference, 0);
       return;
@@ -276,7 +286,7 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   private pollCheckoutStatus(reference: string, attempt: number): void {
     if (this.destroyed) return;
     if (attempt >= 8) {
-      this.orderMessage = '';
+      this.reloadSubscription();
       return;
     }
     this.billing.getCheckoutStatus(reference).subscribe({
@@ -307,7 +317,8 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   private pollOrderStatus(reference: string, attempt: number): void {
     if (this.destroyed) return;
     if (attempt >= 8) {
-      this.orderMessage = '';
+      this.reloadSubscription();
+      this.reloadCredits();
       return;
     }
     this.billing.getOrderStatus(reference).subscribe({
@@ -366,11 +377,34 @@ export class MyPlanComponent implements OnInit, OnDestroy {
   }
 
   private reloadSubscription(after?: () => void): void {
+    const load = ++this.subscriptionLoad;
     this.billing.getMySubscription().subscribe((sub) => {
-      this.subscription = sub;
+      if (load !== this.subscriptionLoad) return;
+      if (sub || !this.subscription) {
+        this.subscription = sub;
+      }
       this.loading = false;
       this.session.refreshSubscription();
       after?.();
+    });
+  }
+
+  private reconcileOpenPayments(): void {
+    this.billing.reconcilePayments().subscribe((result) => {
+      if (!result?.activated) return;
+      if (result.checkout?.status === 'approved') {
+        this.orderMessage = this.planActiveMessage(result.checkout.plan_slug, result.checkout.plan_name);
+        this.reloadSubscription();
+        this.session.refresh();
+        return;
+      }
+      if (result.order?.status === 'approved') {
+        this.orderMessage = result.order.credits_to_add
+          ? `¡Listo! Sumamos +${this.formatNum(result.order.credits_to_add)} respuestas a tu bolsa y tu IA está activa.`
+          : 'Tu plan Pro está activo.';
+        this.reloadCredits();
+        this.reloadSubscription();
+      }
     });
   }
 

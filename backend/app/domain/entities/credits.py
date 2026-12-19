@@ -60,6 +60,7 @@ class PaymentOrder(Base):
     reference: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     # 'subscription_monthly' | 'subscription_quarterly' | 'subscription_annual' | 'topup_10k' | 'topup_20k' | 'topup_50k'
     concept: Mapped[str] = mapped_column(String(40), nullable=False)
+    plan_slug: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     amount_cop: Mapped[int] = mapped_column(Integer, nullable=False)
     credits_to_add: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     status: Mapped[str] = mapped_column(

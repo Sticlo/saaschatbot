@@ -11,11 +11,16 @@ from urllib.parse import quote
 from sqlalchemy.orm import Session
 
 from app.application.billing.credit_service import (
-    MONTHLY_PLAN_CREDITS,
     add_topup_credits,
-    reset_monthly_plan_credits,
+    apply_paid_plan_quota,
+    plan_reply_limit,
 )
-from app.application.billing.plan_service import ensure_default_plan
+from app.application.billing.plan_price import (
+    is_legacy_plan,
+    is_legacy_price_email,
+    tenant_owner_email,
+)
+from app.application.billing.plan_service import get_default_plan, get_plan_by_slug
 from app.application.billing.subscription_service import activate_paid_subscription, get_tenant_subscription
 from app.application.billing.tenant_service import log_audit
 from app.application.billing.bold_service import (
@@ -67,18 +72,18 @@ class OrderConceptSpec:
 ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value,
-        label="Plan Mensual (20.000 respuestas/mes)",
-        amount_cop=200_000,
-        credits_to_add=MONTHLY_PLAN_CREDITS,
+        label="Plan Mensual",
+        amount_cop=199_000,
+        credits_to_add=0,
         is_subscription=True,
         billing_cycle=BillingCycle.MONTHLY.value,
         period_days=30,
     ),
     PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value,
-        label="Plan Trimestral · -10% (20.000 respuestas/mes)",
-        amount_cop=540_000,
-        credits_to_add=MONTHLY_PLAN_CREDITS,
+        label="Plan Trimestral · -10%",
+        amount_cop=537_300,
+        credits_to_add=0,
         is_subscription=True,
         billing_cycle=BillingCycle.QUARTERLY.value,
         period_days=90,
@@ -86,9 +91,9 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     ),
     PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value,
-        label="Plan Anual · 2 meses gratis (20.000 respuestas/mes)",
-        amount_cop=2_000_000,
-        credits_to_add=MONTHLY_PLAN_CREDITS,
+        label="Plan Anual · 2 meses gratis",
+        amount_cop=1_990_000,
+        credits_to_add=0,
         is_subscription=True,
         billing_cycle=BillingCycle.ANNUAL.value,
         period_days=365,
@@ -118,11 +123,8 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     ),
 }
 
-TOPUP_PACKAGES: list[OrderConceptSpec] = [
-    ORDER_CATALOG[PaymentOrderConcept.TOPUP_10K.value],
-    ORDER_CATALOG[PaymentOrderConcept.TOPUP_20K.value],
-    ORDER_CATALOG[PaymentOrderConcept.TOPUP_50K.value],
-]
+# Las recargas ya no se venden. El catálogo queda solo para cumplir órdenes viejas.
+TOPUP_PACKAGES: list[OrderConceptSpec] = []
 
 
 def _aware(value: datetime) -> datetime:
@@ -140,12 +142,36 @@ def site_order_return_url(reference: str) -> str:
     return f"{base}?order=done&ref={quote(reference)}"
 
 
+def _subscription_plan_for_order(
+    db: Session,
+    *,
+    tenant: Tenant,
+    user: User,
+    plan_slug: Optional[str],
+):
+    subscription = get_tenant_subscription(db, tenant.id)
+    current = subscription.plan if subscription is not None else None
+    slug = (plan_slug or "").strip().lower()
+    if not slug:
+        slug = (current.slug if current is not None else "") or settings.default_plan_slug
+    plan = get_plan_by_slug(db, slug)
+    if plan is None:
+        raise PaymentOrderError("Plan no disponible.")
+    legacy = is_legacy_price_email(user.email) or is_legacy_price_email(tenant_owner_email(db, tenant.id))
+    if plan.is_public:
+        return plan
+    if legacy and current is not None and current.id == plan.id:
+        return plan
+    raise PaymentOrderError("Plan no disponible.")
+
+
 def create_payment_order(
     db: Session,
     *,
     tenant: Tenant,
     user: User,
     concept: str,
+    plan_slug: Optional[str] = None,
 ) -> dict[str, Any]:
     if not bold_enabled():
         raise PaymentOrderError("Pagos aún no están configurados en el servidor.")
@@ -153,20 +179,29 @@ def create_payment_order(
     spec = ORDER_CATALOG.get((concept or "").strip().lower())
     if spec is None:
         raise PaymentOrderError("Concepto de pago inválido.")
+    if not spec.is_subscription:
+        raise PaymentOrderError("Las recargas ya no están disponibles. Si necesitas más respuestas, sube de plan.")
 
     from app.application.billing.bold_service import charge_amount_cop
+    from app.application.billing.plan_price import cycle_price_cop, tenant_owner_email
 
-    amount_cop = charge_amount_cop(user.email, spec.amount_cop)
+    plan = _subscription_plan_for_order(db, tenant=tenant, user=user, plan_slug=plan_slug)
+    owner_email = tenant_owner_email(db, tenant.id) or user.email
+    list_amount = cycle_price_cop(owner_email, spec.concept, plan)
+    amount_cop = charge_amount_cop(user.email, list_amount)
     amount_in_cents = cop_to_wompi_cents(amount_cop)
     reference = new_order_reference(tenant.id)
     integrity_signature = bold_integrity_signature(reference, amount_cop)
+    credits = plan_reply_limit(plan)
+    label = f"{plan.name} · {spec.label} ({credits:,} respuestas/mes)".replace(",", ".")
 
     order = PaymentOrder(
         tenant_id=tenant.id,
         reference=reference,
         concept=spec.concept,
+        plan_slug=plan.slug,
         amount_cop=amount_cop,
-        credits_to_add=spec.credits_to_add,
+        credits_to_add=credits,
         status=PaymentOrderStatus.PENDING.value,
         customer_email=user.email.lower(),
     )
@@ -182,15 +217,15 @@ def create_payment_order(
         "provider": "bold",
         "reference": reference,
         "concept": spec.concept,
-        "label": spec.label,
+        "label": label,
         "amount_cop": amount_cop,
         "amount_in_cents": amount_in_cents,
-        "credits_to_add": spec.credits_to_add,
+        "credits_to_add": credits,
         "currency": "COP",
         "public_key": settings.bold_identity_key,
         "integrity_signature": integrity_signature,
         "redirect_url": redirect_url,
-        "description": spec.label[:100],
+        "description": label[:100],
         "customer_email": user.email,
         "customer_name": user.full_name or user.email.split("@")[0],
     }
@@ -292,19 +327,28 @@ def fulfill_payment_order(
         tenant.plan = TenantPlan.PAID.value
         cache_set(tenant_cache_key(str(tenant.id), "plan"), tenant.plan, ttl_seconds=900)
 
-        # Reinicia los 20.000 créditos del plan y fija el próximo reinicio en 30 días.
-        reset_monthly_plan_credits(
+        sub = get_tenant_subscription(db, tenant.id)
+        plan = None
+        if locked.plan_slug:
+            plan = get_plan_by_slug(db, locked.plan_slug)
+        if plan is None and sub is not None:
+            plan = sub.plan
+        if plan is None:
+            plan = get_default_plan(db)
+
+        from app.application.billing.plan_price import tenant_owner_email
+
+        legacy = is_legacy_price_email(tenant_owner_email(db, tenant.id)) and is_legacy_plan(plan)
+        apply_paid_plan_quota(
             db,
-            tenant_id=tenant.id,
-            description=f"Activación {spec.label}",
-            credits=MONTHLY_PLAN_CREDITS,
+            tenant=tenant,
+            plan=plan,
+            description=f"Activación {plan.name}",
             next_reset_at=now + timedelta(days=30),
+            legacy=legacy,
         )
 
-        # Mantener tabla `subscriptions` sincronizada con el nuevo periodo pagado.
-        sub = get_tenant_subscription(db, tenant.id)
         if sub is not None:
-            plan = sub.plan or ensure_default_plan(db)
             activate_paid_subscription(
                 db,
                 tenant=tenant,

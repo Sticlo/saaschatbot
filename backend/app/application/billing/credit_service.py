@@ -6,8 +6,8 @@ Reglas clave:
 - Modo Controlado (`enforce_credits = True`): valida `plan_status == 'active'` y saldo > 0
   antes de invocar DeepSeek o Gemini; al llegar a 0 entra en pausa segura dejando el panel
   humano activo.
-- Prioridad de descuento: primero `plan_credits` (20.000/mes), solo al agotarse descuenta
-  `topup_credits` (no vencen).
+- Prioridad de descuento: primero `plan_credits` (el cupo del plan), solo al agotarse descuenta
+  `topup_credits` ya comprados (no vencen). Las recargas nuevas ya no se venden.
 - Concurrencia: usa `SELECT ... FOR UPDATE` en una transacción corta y libera el bloqueo
   ANTES de cualquier llamada de red (correo Resend o eventos WebSocket).
 """
@@ -75,7 +75,25 @@ def _aware(value: datetime) -> datetime:
 
 
 def _recharge_url() -> str:
-    return f"{settings.site_public_url.rstrip('/')}/mi-plan#recargas"
+    return f"{settings.site_public_url.rstrip('/')}/precios"
+
+
+def plan_reply_limit(plan: Any) -> int:
+    features = getattr(plan, "features", None) or {}
+    try:
+        value = int(features.get("ai_monthly_replies") or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return value if value > 0 else MONTHLY_PLAN_CREDITS
+
+
+def tenant_reply_limit(db: Session, tenant_id: uuid.UUID) -> int:
+    sub = db.query(Subscription).filter(Subscription.tenant_id == tenant_id).first()
+    return plan_reply_limit(sub.plan if sub is not None else None)
+
+
+def remaining_alert_threshold(limit: int) -> int:
+    return max(1, int(limit) * 20 // 100)
 
 
 def _tenant_owner(db: Session, tenant_id: uuid.UUID) -> Optional[User]:
@@ -109,14 +127,13 @@ def _notify_credit_alert(
         paragraphs = [
             f"Tu asistente de <strong>{business_name}</strong> ya utilizó más del 80% de su bolsa mensual. "
             f"Te quedan <strong>{remaining:,}</strong> respuestas disponibles.".replace(",", "."),
-            "Si necesitas más volumen este mes, puedes recargar un paquete prepago desde $50.000 COP. "
-            "Los créditos recargados <strong>no vencen nunca</strong>.",
+            "Si necesitas más volumen, puedes subir de plan. Tus asesores siguen atendiendo desde el panel.",
         ]
-        cta = "Recargar respuestas ahora"
+        cta = "Ver planes"
         panel_event = {
             "type": "credits.low",
             "remaining": remaining,
-            "message": f"Te quedan {remaining:,} respuestas de IA. Recarga un paquete para no pausar el bot.".replace(",", "."),
+            "message": f"Te quedan {remaining:,} respuestas de IA. Si se acaban, la IA se pausa y tus asesores siguen atendiendo.".replace(",", "."),
         }
     else:
         subject = "Omitel · Tu IA entró en pausa segura (0 respuestas)"
@@ -125,9 +142,9 @@ def _notify_credit_alert(
             f"Se agotaron las respuestas de IA de <strong>{business_name}</strong>.",
             "<strong>No perderás ningún cliente:</strong> los mensajes siguen entrando a tu panel de chats "
             "para que tus asesores respondan manualmente sin costo adicional.",
-            "Recarga un paquete de respuestas (no vencen) y tu IA se reactiva al instante.",
+            "Puedes subir de plan para reactivar la IA, o esperar a que se reinicie el cupo del mes.",
         ]
-        cta = "Recargar y reactivar IA ahora"
+        cta = "Subir de plan"
         panel_event = {
             "type": "credits.exhausted",
             "remaining": 0,
@@ -183,7 +200,7 @@ def can_process_ai(db: Session, tenant: Tenant) -> CreditCheckResult:
     if status == PlanStatus.PAUSED.value or (plan_credits + topup_credits) <= 0:
         return CreditCheckResult(
             allowed=False,
-            reason="Te quedaste sin respuestas de IA (pausa segura). Tus asesores siguen atendiendo en el panel o puedes recargar un paquete.",
+            reason="Te quedaste sin respuestas de IA (pausa segura). Tus asesores siguen atendiendo en el panel o puedes subir de plan.",
             shadow_mode=False,
             plan_credits=plan_credits,
             topup_credits=topup_credits,
@@ -271,6 +288,7 @@ def deduct_credits(
     shadow = not bool(tenant.enforce_credits)
     plan_before = max(0, int(tenant.plan_credits or 0))
     topup_before = max(0, int(tenant.topup_credits or 0))
+    alert_threshold = remaining_alert_threshold(tenant_reply_limit(db, tenant.id))
 
     # Prioridad: primero plan_credits (vencen al mes), luego topup_credits (no vencen).
     from_plan = min(plan_before, cost)
@@ -300,7 +318,7 @@ def deduct_credits(
                 send_0 = True
             if tenant.plan_status == PlanStatus.ACTIVE.value:
                 tenant.plan_status = PlanStatus.PAUSED.value
-        elif total_after <= ALERT_80_THRESHOLD and not tenant.alert_80_sent:
+        elif total_after <= alert_threshold and not tenant.alert_80_sent:
             tenant.alert_80_sent = True
             send_80 = True
 
@@ -368,7 +386,7 @@ def add_topup_credits(
             tenant.alert_0_sent = False
             if tenant.plan_status == PlanStatus.PAUSED.value:
                 tenant.plan_status = PlanStatus.ACTIVE.value
-        if total_after > ALERT_80_THRESHOLD:
+        if total_after > remaining_alert_threshold(tenant_reply_limit(db, tenant.id)):
             tenant.alert_80_sent = False
 
     db.add(
@@ -389,10 +407,10 @@ def reset_monthly_plan_credits(
     *,
     tenant_id: uuid.UUID,
     description: str = "Reinicio mensual de créditos del plan",
-    credits: int = MONTHLY_PLAN_CREDITS,
+    credits: Optional[int] = None,
     next_reset_at: Optional[datetime] = None,
 ) -> Optional[Tenant]:
-    """Reinicia los 20.000 créditos del plan (no acumulables) conservando intactos los `topup_credits`."""
+    """Reinicia el cupo del plan (no acumulable) conservando intactos los `topup_credits`."""
     tenant = (
         db.query(Tenant)
         .filter(Tenant.id == tenant_id)
@@ -402,6 +420,8 @@ def reset_monthly_plan_credits(
     if tenant is None:
         return None
 
+    if credits is None:
+        credits = tenant_reply_limit(db, tenant_id)
     tenant.plan_credits = int(credits)
     tenant.alert_80_sent = False
     tenant.alert_0_sent = False
@@ -422,6 +442,27 @@ def reset_monthly_plan_credits(
     )
     db.flush()
     return tenant
+
+
+def apply_paid_plan_quota(
+    db: Session,
+    *,
+    tenant: Tenant,
+    plan: Any,
+    description: str,
+    next_reset_at: Optional[datetime] = None,
+    legacy: bool = False,
+) -> None:
+    """Al pagar: cupo del plan elegido. Los clientes actuales siguen sin tope."""
+    if not legacy:
+        tenant.enforce_credits = True
+    reset_monthly_plan_credits(
+        db,
+        tenant_id=tenant.id,
+        description=description,
+        credits=plan_reply_limit(plan),
+        next_reset_at=next_reset_at,
+    )
 
 
 def sweep_credit_cycles(db: Session, now: Optional[datetime] = None) -> dict[str, int]:
@@ -457,7 +498,8 @@ def sweep_credit_cycles(db: Session, now: Optional[datetime] = None) -> dict[str
             continue
         while reset_at <= now:
             reset_at += timedelta(days=30)
-        tenant.plan_credits = MONTHLY_PLAN_CREDITS
+        limit = tenant_reply_limit(db, tenant.id)
+        tenant.plan_credits = limit
         tenant.alert_80_sent = False
         tenant.alert_0_sent = False
         tenant.credits_reset_at = reset_at
@@ -468,7 +510,7 @@ def sweep_credit_cycles(db: Session, now: Optional[datetime] = None) -> dict[str
             CreditTransaction(
                 tenant_id=tenant.id,
                 type=CreditTransactionType.MONTHLY_RESET.value,
-                amount=MONTHLY_PLAN_CREDITS,
+                amount=limit,
                 balance_after=total_after,
                 description="Reinicio mensual automático de créditos del plan",
             )
@@ -540,6 +582,8 @@ def get_credit_summary(db: Session, tenant: Tenant) -> dict[str, Any]:
     topup_credits = max(0, int(tenant.topup_credits or 0))
     total = plan_credits + topup_credits
     enforce = bool(tenant.enforce_credits)
+    limit = tenant_reply_limit(db, tenant.id)
+    threshold = remaining_alert_threshold(limit)
     reset_at = tenant.credits_reset_at or tenant.current_period_end
     return {
         "plan_status": tenant.plan_status,
@@ -547,12 +591,12 @@ def get_credit_summary(db: Session, tenant: Tenant) -> dict[str, Any]:
         "current_period_end": tenant.current_period_end,
         "credits_reset_at": reset_at,
         "plan_credits": plan_credits,
-        "plan_credits_limit": MONTHLY_PLAN_CREDITS,
+        "plan_credits_limit": limit,
         "topup_credits": topup_credits,
         "total_credits": total,
         "alert_80_sent": bool(tenant.alert_80_sent),
         "enforce_credits": enforce,
-        "low_balance": enforce and 0 < total <= ALERT_80_THRESHOLD,
+        "low_balance": enforce and 0 < total <= threshold,
         "exhausted": enforce and (total <= 0 or tenant.plan_status != PlanStatus.ACTIVE.value),
         "usage_last_30d": monthly_usage_count(db, tenant.id),
     }

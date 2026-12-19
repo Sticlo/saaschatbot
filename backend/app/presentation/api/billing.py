@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from app.application.billing.bold_reconcile import reconcile_tenant_bold_payments
 from app.application.billing.bold_service import bold_enabled, verify_bold_signature
 from app.application.billing.checkout_service import (
     CheckoutError,
@@ -53,6 +54,7 @@ from app.domain.entities import Tenant
 from app.infrastructure.persistence.database import get_db
 from app.presentation.schemas.billing import (
     BillingConfigResponse,
+    BoldReconcileResponse,
     CheckoutCreateRequest,
     CheckoutCreateResponse,
     CancelSubscriptionRequest,
@@ -126,6 +128,20 @@ def start_checkout(
 
     db.commit()
     return CheckoutCreateResponse(**payload)
+
+
+@router.post("/reconcile", response_model=BoldReconcileResponse)
+def reconcile_bold_payments(current: RequireOwner, db: Session = Depends(get_db)):
+    """Al abrir Mi plan: si Bold ya cobró y el aviso no llegó, activa el plan o la recarga."""
+    enforce_rate_limit(f"billing:reconcile:{current.id}", limit=30, window_seconds=600)
+    result = reconcile_tenant_bold_payments(db, current.tenant_id)
+    checkout = result["checkout"]
+    order = result["order"]
+    return BoldReconcileResponse(
+        activated=bool(result["activated"]),
+        checkout=_checkout_status_response(checkout) if checkout is not None else None,
+        order=_order_status_response(order) if order is not None else None,
+    )
 
 
 @router.get("/checkout/{reference}", response_model=CheckoutStatusResponse)
@@ -512,6 +528,7 @@ def create_order_endpoint(
             tenant=tenant,
             user=current.user,
             concept=body.concept,
+            plan_slug=body.plan_slug,
         )
     except PaymentOrderError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

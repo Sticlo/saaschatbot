@@ -2,7 +2,7 @@
   <section class="container my-plan">
     <header class="my-plan-head">
       <h1>Consumo y Facturación</h1>
-      <p class="muted">Tu saldo de respuestas IA, tus recargas prepago y tu suscripción, todo en un solo lugar.</p>
+      <p class="muted">Tu cupo de respuestas IA y tu suscripción, en un solo lugar.</p>
     </header>
 
     @if (success) {
@@ -162,7 +162,11 @@
           <div class="plan-card-top">
             <div>
               <h2>Consumo de respuestas IA</h2>
-              <p class="muted">Primero se consumen las respuestas incluidas de tu mes; tus recargas nunca vencen.</p>
+              @if (credits.enforce_credits) {
+                <p class="muted">El cupo de tu plan se reinicia cada mes. Si se acaba, la IA se pausa y tus asesores siguen atendiendo.</p>
+              } @else {
+                <p class="muted">Tu cuenta actual no tiene tope de respuestas. El consumo se registra, y la IA sigue respondiendo.</p>
+              }
             </div>
             @if (credits.exhausted) {
               <span class="badge badge-warn">IA en pausa segura</span>
@@ -176,85 +180,60 @@
           @if (credits.exhausted) {
             <p class="notice notice-warn">
               Llegaste a 0 respuestas de IA. Tu asistente entró en pausa segura, pero tus asesores pueden seguir
-              respondiendo manualmente desde el panel. Recarga un paquete abajo para reactivar la IA al instante.
+              respondiendo manualmente desde el panel. Sube de plan para reactivar la IA, o espera el reinicio del cupo.
             </p>
           } @else if (credits.low_balance) {
             <p class="notice notice-info">
-              Has consumido más del 80% de tu bolsa mensual. Recarga un paquete prepago para operar sin interrupciones.
+              Has consumido más del 80% de tu cupo mensual. Si necesitas más respuestas, sube de plan.
             </p>
           }
 
           <div class="credits-grid">
             <div class="credit-box">
               <div class="credit-box-head">
-                <span class="credit-label">Bolsa mensual del plan</span>
-                <strong>{{ formatNum(credits.plan_credits) }} / {{ formatNum(credits.plan_credits_limit) }} restantes</strong>
-              </div>
-              <div class="progress-track" role="progressbar" [attr.aria-valuenow]="planCreditsPct" aria-valuemin="0" aria-valuemax="100">
-                <div class="progress-fill" [class.progress-low]="planCreditsPct <= 20" [style.width.%]="planCreditsPct"></div>
-              </div>
-              <p class="credit-meta">
-                @if (credits.credits_reset_at) {
-                  Se reinicia a {{ formatNum(credits.plan_credits_limit) }} el {{ formatDate(credits.credits_reset_at, true) }} (no acumulable).
+                <span class="credit-label">{{ credits.enforce_credits ? 'Cupo del plan' : 'Consumo de los últimos 30 días' }}</span>
+                @if (credits.enforce_credits) {
+                  <strong>{{ formatNum(credits.plan_credits) }} / {{ formatNum(credits.plan_credits_limit) }} restantes</strong>
                 } @else {
-                  Se reinicia a {{ formatNum(credits.plan_credits_limit) }} cada mes mientras tu plan siga activo.
+                  <strong>{{ formatNum(credits.usage_last_30d) }} respuestas</strong>
                 }
-              </p>
-            </div>
-
-            <div class="credit-box credit-box-topup">
-              <div class="credit-box-head">
-                <span class="credit-label">Bolsa de créditos extra</span>
-                <span class="badge-never">No vencen</span>
               </div>
-              <p class="topup-amount">{{ formatNum(credits.topup_credits) }} <span>respuestas</span></p>
-              <p class="credit-meta">Solo se usan cuando se agotan las 20.000 incluidas del mes.</p>
+              @if (credits.enforce_credits) {
+                <div class="progress-track" role="progressbar" [attr.aria-valuenow]="planCreditsPct" aria-valuemin="0" aria-valuemax="100">
+                  <div class="progress-fill" [class.progress-low]="planCreditsPct <= 20" [style.width.%]="planCreditsPct"></div>
+                </div>
+                <p class="credit-meta">
+                  @if (credits.credits_reset_at) {
+                    Se reinicia a {{ formatNum(credits.plan_credits_limit) }} el {{ formatDate(credits.credits_reset_at, true) }} (no acumulable).
+                  } @else {
+                    Se reinicia a {{ formatNum(credits.plan_credits_limit) }} cada mes mientras tu plan siga activo.
+                  }
+                </p>
+              }
             </div>
-          </div>
-        </article>
 
-        <article class="card plan-card topups-card" id="recargas">
-          <div>
-            <h2>Recargar respuestas adicionales</h2>
-            <p class="muted">Pago con Nequi, PSE o tarjeta en Bold. Se suman al instante y no vencen nunca.</p>
-          </div>
-
-          @if (orderMessage) {
-            <p class="notice notice-ok" role="status">{{ orderMessage }}</p>
-          }
-          @if (orderError) {
-            <p class="notice notice-error" role="alert">{{ orderError }}</p>
-          }
-
-          <div class="topup-grid">
-            @for (pkg of topupPackages; track pkg.concept) {
-              <div class="topup-tile" [class.topup-featured]="!!pkg.badge">
-                @if (pkg.badge) {
-                  <span class="topup-badge">{{ pkg.badge }}</span>
-                }
-                <p class="topup-credits">+{{ formatNum(pkg.credits_to_add) }} respuestas</p>
-                <p class="topup-price">{{ formatCop(pkg.amount_cop) }} <span>COP</span></p>
-                <p class="topup-note">No vencen · Reactivación inmediata</p>
-                <button
-                  type="button"
-                  class="btn"
-                  [class.btn-primary]="!!pkg.badge"
-                  [class.btn-ghost]="!pkg.badge"
-                  [disabled]="!paymentsOnline || !!buyingConcept"
-                  (click)="buyTopup(pkg.concept)"
-                >
-                  {{ buyingConcept === pkg.concept ? 'Abriendo pago…' : 'Recargar' }}
-                </button>
+            @if (credits.topup_credits > 0) {
+              <div class="credit-box credit-box-topup">
+                <div class="credit-box-head">
+                  <span class="credit-label">Respuestas extra ya compradas</span>
+                  <span class="badge-never">No vencen</span>
+                </div>
+                <p class="topup-amount">{{ formatNum(credits.topup_credits) }} <span>respuestas</span></p>
+                <p class="credit-meta">Se usan cuando se acaba el cupo del mes.</p>
               </div>
             }
           </div>
-          <p class="hint">Medios aceptados: Nequi, PSE (todos los bancos), Bancolombia, Daviplata y Tarjetas.</p>
+          @if (credits.enforce_credits) {
+            <p class="hint">
+              Si necesitas más respuestas este mes, <a routerLink="/precios">sube de plan</a>.
+            </p>
+          }
         </article>
 
         <article class="card plan-card history-card">
           <div>
             <h2>Historial reciente de movimientos</h2>
-            <p class="muted">Últimos consumos de IA (texto = 1 crédito, audio/imagen = 2 créditos), reinicios y recargas.</p>
+            <p class="muted">Últimos consumos de IA (texto = 1 crédito, audio/imagen = 2 créditos) y reinicios del cupo.</p>
           </div>
 
           @if (credits.transactions.length) {

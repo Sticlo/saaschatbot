@@ -6,6 +6,7 @@ import { API_BASE_URL } from '../tokens';
 import {
   BillingConfig,
   BusinessResults,
+  BoldReconcileResult,
   CheckoutSession,
   CheckoutStatus,
   CreditSummary,
@@ -18,6 +19,7 @@ import {
 } from '../models/billing.model';
 
 const API_TIMEOUT_MS = 8000;
+const PAYMENT_STATUS_TIMEOUT_MS = 20000;
 
 @Injectable({ providedIn: 'root' })
 export class BillingService {
@@ -62,7 +64,16 @@ export class BillingService {
       .get<CheckoutStatus>(`${this.apiBase}/api/v1/billing/checkout/${reference}`, {
         withCredentials: true,
       })
-      .pipe(timeout(API_TIMEOUT_MS));
+      .pipe(timeout(PAYMENT_STATUS_TIMEOUT_MS));
+  }
+
+  reconcilePayments(): Observable<BoldReconcileResult | null> {
+    return this.http
+      .post<BoldReconcileResult>(`${this.apiBase}/api/v1/billing/reconcile`, {}, { withCredentials: true })
+      .pipe(
+        timeout(PAYMENT_STATUS_TIMEOUT_MS),
+        catchError(() => of(null)),
+      );
   }
 
   syncCheckout(reference: string, transactionId: string): Observable<CheckoutStatus> {
@@ -72,7 +83,7 @@ export class BillingService {
         { transaction_id: transactionId },
         { withCredentials: true },
       )
-      .pipe(timeout(API_TIMEOUT_MS));
+      .pipe(timeout(PAYMENT_STATUS_TIMEOUT_MS));
   }
 
   getWompiTerms(): Observable<WompiTerms> {
@@ -120,11 +131,11 @@ export class BillingService {
       .pipe(timeout(API_TIMEOUT_MS), catchError(() => of(null)));
   }
 
-  createOrder(concept: string): Observable<PaymentOrderSession> {
+  createOrder(concept: string, planSlug?: string): Observable<PaymentOrderSession> {
     return this.http
       .post<PaymentOrderSession>(
         `${this.apiBase}/api/v1/billing/orders`,
-        { concept },
+        planSlug ? { concept, plan_slug: planSlug } : { concept },
         { withCredentials: true },
       )
       .pipe(timeout(API_TIMEOUT_MS));
@@ -135,7 +146,7 @@ export class BillingService {
       .get<PaymentOrderStatus>(`${this.apiBase}/api/v1/billing/orders/${reference}`, {
         withCredentials: true,
       })
-      .pipe(timeout(API_TIMEOUT_MS));
+      .pipe(timeout(PAYMENT_STATUS_TIMEOUT_MS));
   }
 
   syncOrder(reference: string, transactionId: string): Observable<PaymentOrderStatus> {
@@ -145,6 +156,6 @@ export class BillingService {
         { transaction_id: transactionId },
         { withCredentials: true },
       )
-      .pipe(timeout(API_TIMEOUT_MS));
+      .pipe(timeout(PAYMENT_STATUS_TIMEOUT_MS));
   }
 }

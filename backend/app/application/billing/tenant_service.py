@@ -57,11 +57,15 @@ def register_tenant_with_owner(
 
     slug = _unique_slug(db, business_name)
     plan = get_default_plan(db)
+    from app.application.billing.credit_service import plan_reply_limit
+
     tenant = Tenant(
         business_name=business_name,
         slug=slug,
         plan=TenantPlan.TRIAL.value,
         daily_bait_limit=plan.trial_bait_limit,
+        plan_credits=plan_reply_limit(plan),
+        enforce_credits=True,
         ai_global_enabled=False,
         ai_autostart_pending=True,
     )

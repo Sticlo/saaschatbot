@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     # Prueba gratis desde el registro; al vencer la IA deja de responder hasta que paguen.
     trial_days: int = 3
     paid_daily_bait_limit: int = 100
-    default_plan_slug: str = "pro"
+    default_plan_slug: str = "basico"
 
     # DeepSeek IA — solo deepseek-flash sin thinking (económico). No usar v4-pro.
     deepseek_api_key: str = ""
@@ -201,7 +201,7 @@ class Settings(BaseSettings):
     # Con el registro oficial activo, solo estos correos siguen viendo el QR.
     legacy_qr_emails: str = (
         "bajoelcieloglamping@gmail.com,hotelcannesmedellin@gmail.com,"
-        "rineventos@gmail.com,kofix459@gmail.com"
+        "rineventos@gmail.com"
     )
 
     # Chatwoot — sincronización WhatsApp vía WAHA/Evolution ↔ Chatwoot ↔ panel
@@ -250,6 +250,10 @@ class Settings(BaseSettings):
     # Cobro de prueba: solo este correo paga este valor. El precio público no cambia.
     bold_test_payer_email: str = "kofix459@gmail.com"
     bold_test_amount_cop: int = 1000
+    # Clientes que conservan $200.000 y su plan actual, sin el tope de los planes nuevos.
+    legacy_plan_price_emails: str = (
+        "bajoelcieloglamping@gmail.com,hotelcannesmedellin@gmail.com,rineventos@gmail.com"
+    )
 
     # Wompi — pagos COP (Colombia)
     wompi_public_key: str = ""

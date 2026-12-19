@@ -83,10 +83,10 @@ def test_bold_order_charges_new_cycle_price(client, monkeypatch):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["provider"] == "bold"
-    assert body["amount_cop"] == 200_000
+    assert body["amount_cop"] == 199_000
     assert body["public_key"] == "identity-test"
     assert body["redirect_url"].startswith("http://localhost:4200/mi-plan?")
-    expected = bold_integrity_signature(body["reference"], 200_000)
+    expected = bold_integrity_signature(body["reference"], 199_000)
     assert body["integrity_signature"] == expected
 
 
@@ -95,12 +95,17 @@ def test_bold_checkout_keeps_current_plan_price(client, monkeypatch):
     monkeypatch.setattr(settings, "bold_identity_key", "identity-test")
     monkeypatch.setattr(settings, "bold_secret_key", "secret-test")
     headers = _register(client, uuid.uuid4().hex[:8])
-    res = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "pro"})
+    res = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "basico"})
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["provider"] == "bold"
-    assert body["amount_cop"] == 200_000
-    assert body["plan_slug"] == "pro"
+    assert body["amount_cop"] == 199_000
+    assert body["plan_slug"] == "basico"
+    pro = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "pro"})
+    assert pro.status_code == 200, pro.text
+    assert pro.json()["amount_cop"] == 290_000
+    topup = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "topup_10k"})
+    assert topup.status_code == 400
     assert body["redirect_url"].startswith("http://localhost:4200/mi-plan?")
 
 
@@ -110,7 +115,54 @@ def test_only_the_test_email_pays_the_special_amount(monkeypatch):
     monkeypatch.setattr(settings, "bold_test_payer_email", "kofix459@gmail.com")
     monkeypatch.setattr(settings, "bold_test_amount_cop", 1000)
     assert charge_amount_cop("kofix459@gmail.com", 200_000) == 1000
-    assert charge_amount_cop("otro@test.com", 200_000) == 200_000
+    assert charge_amount_cop("otro@test.com", 250_000) == 250_000
+
+
+@requires_db
+def test_legacy_clients_keep_the_previous_plan_price(client, monkeypatch):
+    monkeypatch.setattr(settings, "bold_identity_key", "identity-test")
+    monkeypatch.setattr(settings, "bold_secret_key", "secret-test")
+    monkeypatch.setattr(settings, "bold_test_amount_cop", 0)
+    email = f"legacy-{uuid.uuid4().hex[:8]}@test.com"
+    monkeypatch.setattr(settings, "legacy_plan_price_emails", email)
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "business_name": "Cliente actual",
+            "owner_name": "Dueña",
+            "email": email,
+            "password": "password123",
+            "accept_legal": True,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    from app.application.billing.plan_service import get_plan_by_slug
+    from app.domain.entities import Subscription, Tenant, User
+    from app.infrastructure.persistence.database import SessionLocal
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).one()
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
+        legacy = get_plan_by_slug(db, "actual")
+        assert legacy is not None
+        sub = db.query(Subscription).filter(Subscription.tenant_id == tenant.id).one()
+        sub.plan_id = legacy.id
+        tenant.enforce_credits = False
+        db.commit()
+
+    summary = client.get("/api/v1/subscriptions/me", headers=headers).json()
+    assert summary["plan"]["slug"] == "actual"
+    assert summary["plan"]["price_cop"] == 200_000
+    order = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "subscription_monthly"})
+    assert order.status_code == 200, order.text
+    assert order.json()["amount_cop"] == 200_000
+    checkout = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "actual"})
+    assert checkout.status_code == 200, checkout.text
+    assert checkout.json()["amount_cop"] == 200_000
+    public = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "subscription_monthly", "plan_slug": "pro"})
+    assert public.status_code == 200, public.text
+    assert public.json()["amount_cop"] == 290_000
 
 
 @requires_db
@@ -172,6 +224,48 @@ def test_paid_checkout_reactivates_past_due_plan(client, monkeypatch):
         user = db.query(User).filter(User.email == email).one()
         tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
         assert tenant.plan_status == PlanStatus.ACTIVE.value
+
+
+@requires_db
+def test_reconcile_activates_paid_bold_checkout(client, monkeypatch):
+    from app.application.billing import checkout_service
+    from app.domain.entities import PlanStatus, Tenant, User
+    from app.infrastructure.persistence.database import SessionLocal
+
+    monkeypatch.setattr(settings, "bold_identity_key", "identity-test")
+    monkeypatch.setattr(settings, "bold_secret_key", "secret-test")
+    email = f"bold-{uuid.uuid4().hex[:8]}@test.com"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "business_name": "Bold Concilia",
+            "owner_name": "Dueña",
+            "email": email,
+            "password": "password123",
+            "accept_legal": True,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).one()
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
+        tenant.plan_status = PlanStatus.PAST_DUE.value
+        db.commit()
+
+    session = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "pro"}).json()
+    paid = {
+        "reference_id": session["reference"],
+        "total": session["amount_cop"],
+        "payment_status": "APPROVED",
+        "transaction_id": "tx-concilia",
+    }
+    monkeypatch.setattr(checkout_service, "fetch_bold_voucher", lambda _ref: paid)
+    body = client.post("/api/v1/billing/reconcile", headers=headers).json()
+    assert body["activated"] is True
+    assert body["checkout"]["status"] == "approved"
+    sub = client.get("/api/v1/subscriptions/me", headers=headers).json()
+    assert sub["is_paid"] is True
 
 
 @requires_db

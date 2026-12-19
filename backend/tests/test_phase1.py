@@ -26,21 +26,60 @@ def test_list_public_plans(client: TestClient):
     response = client.get("/api/v1/plans")
     assert response.status_code == 200
     plans = response.json()
-    assert [p["slug"] for p in plans] == ["pro", "pro-unrestricted", "blindado"]
-    assert [p["name"] for p in plans] == ["Normal", "Pro sin restricciones", "Blindado"]
-    assert [p["price_cop"] for p in plans] == [200_000, 800_000, 2_600_000]
+    assert [p["slug"] for p in plans] == ["basico", "pro", "escala"]
+    assert [p["name"] for p in plans] == ["Básico", "Pro", "Escala"]
+    assert [p["price_cop"] for p in plans] == [199_000, 290_000, 390_000]
+    assert [p["features"]["ai_monthly_replies"] for p in plans] == [5_000, 12_000, 22_000]
     assert plans[0]["features"]["setup_fee_cop"] == 0
-    assert plans[1]["features"]["setup_fee_cop"] == 400_000
-    assert plans[1]["features"]["setup_fee_optional"] is True
-    assert plans[1]["features"]["uncensored_ai"] is True
     assert plans[0]["features"]["official_whatsapp_api"] is True
-    assert plans[0]["price_cop"] == 200_000
-    assert plans[2]["features"]["official_whatsapp_api"] is True
-    assert plans[2]["features"]["message_costs_above_daily_chats"] == 1000
     assert plans[0]["trial_bait_limit"] == 10
     assert plans[0]["daily_bait_limit"] == 100
     assert plans[0]["max_team_members"] == 5
     assert plans[0]["features"]["ai_daily_replies"] == 0
+
+
+def test_only_legacy_emails_stay_on_the_current_plan(client: TestClient, monkeypatch):
+    from app.application.billing.plan_service import ensure_public_plans
+    from app.config import settings
+    from app.domain.entities import Plan, Subscription, Tenant, User
+    from app.infrastructure.persistence.database import SessionLocal
+
+    email = f"legacy-keep-{uuid.uuid4().hex[:8]}@test.com"
+    other = f"nuevo-{uuid.uuid4().hex[:8]}@test.com"
+    monkeypatch.setattr(settings, "legacy_plan_price_emails", email)
+    for business, owner_email in (("Cliente actual", email), ("Cliente nuevo", other)):
+        response = client.post(
+            "/api/v1/auth/register",
+            json={
+                "business_name": business,
+                "owner_name": "Dueña",
+                "email": owner_email,
+                "password": "password123",
+                "accept_legal": True,
+            },
+        )
+        assert response.status_code == 201, response.text
+
+    with SessionLocal() as db:
+        legacy = db.query(Plan).filter(Plan.slug == "actual").one()
+        for owner_email in (email, other):
+            user = db.query(User).filter(User.email == owner_email).one()
+            sub = db.query(Subscription).filter(Subscription.tenant_id == user.tenant_id).one()
+            sub.plan_id = legacy.id
+            tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
+            tenant.enforce_credits = True
+        db.commit()
+        ensure_public_plans(db)
+        kept = db.query(User).filter(User.email == email).one()
+        moved = db.query(User).filter(User.email == other).one()
+        kept_sub = db.query(Subscription).filter(Subscription.tenant_id == kept.tenant_id).one()
+        moved_sub = db.query(Subscription).filter(Subscription.tenant_id == moved.tenant_id).one()
+        kept_plan = db.query(Plan).filter(Plan.id == kept_sub.plan_id).one()
+        moved_plan = db.query(Plan).filter(Plan.id == moved_sub.plan_id).one()
+        kept_tenant = db.query(Tenant).filter(Tenant.id == kept.tenant_id).one()
+        assert kept_plan.slug == "actual"
+        assert kept_tenant.enforce_credits is False
+        assert moved_plan.slug == "basico"
 
 
 def test_register_login_and_subscription(client: TestClient):
@@ -56,7 +95,8 @@ def test_register_login_and_subscription(client: TestClient):
     body = sub.json()
     assert body["is_trial"] is True
     assert body["trial_bait_remaining"] == 10
-    assert body["plan"]["slug"] == "pro"
+    assert body["plan"]["slug"] == "basico"
+    assert body["plan"]["price_cop"] == 199_000
     assert body["needs_payment"] is False
 
 

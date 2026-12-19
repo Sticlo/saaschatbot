@@ -95,32 +95,52 @@ export class PricingComponent implements OnInit, OnDestroy {
   private readonly metaMarketingRate = 46.0227;
   /** 1 de enero de 2027, 00:00 en Colombia. */
   private readonly metaRateChangeAt = Date.parse('2027-01-01T05:00:00.000Z');
-  private readonly cycles: Record<BillingCycle, CycleView> = {
-    mensual: {
-      monthly: 200_000,
-      charge: 200_000,
-      old: null,
-      unit: '/mes',
-      ribbon: 'Facturación mensual',
-      text: 'Sin contratos de permanencia · Cancela cuando quieras.',
-    },
-    trimestral: {
-      monthly: 180_000,
-      charge: 540_000,
-      old: 600_000,
-      unit: '/3 meses',
-      ribbon: 'Pago trimestral · Ahorras 10%',
-      text: 'Equivale a $180.000/mes (Ahorras $60.000 COP).',
-    },
-    anual: {
-      monthly: 166_667,
-      charge: 2_000_000,
-      old: 2_400_000,
-      unit: '/año',
-      ribbon: 'Pago anual · 2 meses gratis',
-      text: 'Equivale a $166.667/mes (Ahorras $400.000 COP).',
-    },
-  };
+  private readonly metaExampleMessages = 10_000;
+
+  get metaJanuaryRate(): number {
+    return this.metaServiceRateFrom2027;
+  }
+
+  get metaExampleBill(): number {
+    return Math.max(0, this.metaExampleMessages - this.freeMeta) * this.metaServiceRate;
+  }
+
+  get metaExampleBillJanuary(): number {
+    return Math.max(0, this.metaExampleMessages - this.freeMeta) * this.metaServiceRateFrom2027;
+  }
+
+  private cyclesFor(monthly: number): Record<BillingCycle, CycleView> {
+    const quarterly = Math.round(monthly * 2.7);
+    const annual = monthly * 10;
+    const quarterlyMonthly = Math.round(quarterly / 3);
+    const annualMonthly = Math.round(annual / 12);
+    return {
+      mensual: {
+        monthly,
+        charge: monthly,
+        old: null,
+        unit: '/mes',
+        ribbon: 'Facturación mensual',
+        text: 'Sin contratos de permanencia · Cancela cuando quieras.',
+      },
+      trimestral: {
+        monthly: quarterlyMonthly,
+        charge: quarterly,
+        old: monthly * 3,
+        unit: '/3 meses',
+        ribbon: 'Pago trimestral · Ahorras 10%',
+        text: `Equivale a ${this.formatPlain(quarterlyMonthly)}/mes (Ahorras ${this.formatPlain(monthly * 3 - quarterly)} COP).`,
+      },
+      anual: {
+        monthly: annualMonthly,
+        charge: annual,
+        old: monthly * 12,
+        unit: '/año',
+        ribbon: 'Pago anual · 2 meses gratis',
+        text: `Equivale a ${this.formatPlain(annualMonthly)}/mes (Ahorras ${this.formatPlain(monthly * 2)} COP).`,
+      },
+    };
+  }
 
   cycle: BillingCycle = 'mensual';
   chatsDay = 50;
@@ -129,7 +149,36 @@ export class PricingComponent implements OnInit, OnDestroy {
   ads = true;
 
   get cycleView(): CycleView {
-    return this.cycles[this.cycle];
+    const monthly = this.subscription?.plan?.price_cop || 199_000;
+    return this.cyclesFor(monthly)[this.cycle];
+  }
+
+  cycleViewFor(plan: Plan): CycleView {
+    return this.cyclesFor(plan.price_cop)[this.cycle];
+  }
+
+  replyLimit(plan: Plan): number {
+    const raw = plan.features?.['ai_monthly_replies'];
+    return typeof raw === 'number' ? raw : 0;
+  }
+
+  chatsPerDay(plan: Plan): string {
+    const raw = plan.features?.['chats_per_day_label'];
+    return typeof raw === 'string' && raw.trim() ? raw : '';
+  }
+
+  chatsMonth(plan: Plan): number {
+    const raw = plan.features?.['estimated_chats_month'];
+    return typeof raw === 'number' ? raw : 0;
+  }
+
+  get keepsLegacyPrice(): boolean {
+    return this.subscription?.plan?.slug === 'actual';
+  }
+
+  metaBillFor(messages: number, january = false): number {
+    const rate = january ? this.metaServiceRateFrom2027 : this.metaServiceRate;
+    return Math.max(0, messages - this.freeMeta) * rate;
   }
 
   get chatsMes(): number {
@@ -194,7 +243,7 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   get offerPlan(): Plan | undefined {
-    return this.plans.find((plan) => plan.slug === 'pro');
+    return this.plans.find((plan) => plan.slug === 'basico') ?? this.plans[0];
   }
 
   get canActivateOffer(): boolean {
@@ -283,8 +332,10 @@ export class PricingComponent implements OnInit, OnDestroy {
 
     this.plansService.listPublicPlans().subscribe({
       next: (plans) => {
-        if (plans.length) {
+        const slugs = new Set(plans.map((plan) => plan.slug));
+        if (slugs.has('basico') && slugs.has('pro') && slugs.has('escala')) {
           this.plans = plans;
+          this.plansReady = true;
         }
         this.maybeStartPlanCheckout();
       },
@@ -330,6 +381,7 @@ export class PricingComponent implements OnInit, OnDestroy {
             ref,
             id: params.get('id'),
             'bold-order-id': params.get('bold-order-id'),
+            'bold-tx-status': params.get('bold-tx-status'),
           },
           replaceUrl: true,
         });
@@ -372,13 +424,14 @@ export class PricingComponent implements OnInit, OnDestroy {
   private payOnce = false;
   private autoRenewEnabled = false;
   private configLoaded = false;
+  /** El cobro solo abre cuando la API ya publica Básico, Pro y Escala. */
+  plansReady = false;
 
   /** Por defecto se guarda la tarjeta o Nequi con cobro automático (menos bajas por olvido). */
   private goToPlan(planSlug: string): void {
-    if (this.payOnce || !this.autoRenewEnabled) {
-      this.startCheckout(planSlug);
-    } else {
-      this.router.navigate(['/mi-plan'], { queryParams: { plan: planSlug } });
+    const plan = this.plans.find((item) => item.slug === planSlug);
+    if (plan) {
+      this.startPlanOrder(plan);
     }
   }
 
@@ -395,7 +448,7 @@ export class PricingComponent implements OnInit, OnDestroy {
 
   private maybeStartPlanCheckout(): void {
     this.maybeStartOfferCheckout();
-    if (!this.loggedIn || !this.pendingPlanSlug || this.checkoutLoading || !this.configLoaded) {
+    if (!this.plansReady || !this.loggedIn || !this.pendingPlanSlug || this.checkoutLoading || !this.configLoaded) {
       return;
     }
     if (!this.billingEnabled) {
@@ -488,7 +541,7 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   canSelectPlan(plan: Plan): boolean {
-    if (this.checkoutLoading) return false;
+    if (!this.plansReady || this.checkoutLoading) return false;
     if (this.isCurrentPlan(plan)) return false;
     return true;
   }
@@ -497,7 +550,7 @@ export class PricingComponent implements OnInit, OnDestroy {
     if (!this.canSelectPlan(plan)) return;
 
     if (!this.loggedIn) {
-      this.router.navigate(['/registro'], { queryParams: { plan: plan.slug } });
+      this.router.navigate(['/registro'], { queryParams: { plan: plan.slug, cycle: this.cycle } });
       return;
     }
 
@@ -506,7 +559,7 @@ export class PricingComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.goToPlan(plan.slug);
+    this.startPlanOrder(plan);
   }
 
   private manualActivationUrl(plan: Plan): string {
@@ -523,11 +576,22 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   private startOfferOrder(): void {
+    const plan = this.offerPlan;
+    if (plan) {
+      this.startPlanOrder(plan);
+    }
+  }
+
+  private startPlanOrder(plan: Plan): void {
+    if (!this.plansReady) {
+      this.checkoutError = 'Los planes se están actualizando. Intenta de nuevo en un momento.';
+      return;
+    }
     this.checkoutError = '';
     this.checkoutSuccess = '';
     this.checkoutLoading = true;
-    this.activePlanSlug = this.offerPlan?.slug ?? 'pro';
-    this.billing.createOrder(this.offerConcept()).subscribe({
+    this.activePlanSlug = plan.slug;
+    this.billing.createOrder(this.offerConcept(), plan.slug).subscribe({
       next: (session) => {
         void this.openPayment(session).catch((err: Error) => {
           this.checkoutLoading = false;
@@ -715,73 +779,43 @@ export class PricingComponent implements OnInit, OnDestroy {
   ];
 
   private fallbackPlans(): Plan[] {
+    const base = {
+      trial_bait_limit: 10,
+      daily_bait_limit: 100,
+      max_team_members: 5,
+      is_active: true,
+      is_public: true,
+      price_usd_cents: null,
+    };
     return [
       {
-        id: 'pro',
-        slug: 'pro',
-        name: 'Normal',
-        description:
-          'Omitel completo para atender WhatsApp con IA. Montaje gratis en promoción.',
-        price_cop: 200_000,
-        price_usd_cents: 5000,
-        trial_bait_limit: 10,
-        daily_bait_limit: 100,
-        max_team_members: 5,
-        features: {
-          ai_on_reply: true,
-          ai_daily_replies: 0,
-          ai_daily_classifications: 0,
-          maps_scraper: true,
-          priority_support: true,
-          realtime_panel: true,
-          setup_fee_cop: 0,
-          setup_fee_label: 'Gratis en promoción',
-        },
-        is_active: true,
-        is_public: true,
+        ...base,
+        id: 'basico',
+        slug: 'basico',
+        name: 'Básico',
+        description: 'Unos 45 a 50 chats al día.',
+        price_cop: 199_000,
+        features: { ai_monthly_replies: 5_000, estimated_chats_month: 1_400, chats_per_day_label: '45 a 50', official_whatsapp_api: true },
         sort_order: 0,
       },
       {
-        id: 'pro-unrestricted',
-        slug: 'pro-unrestricted',
-        name: 'Pro sin restricciones',
-        description:
-          'La IA responde sin censura. Montaje con nosotros opcional (pago único).',
-        price_cop: 800_000,
-        price_usd_cents: 20000,
-        trial_bait_limit: 10,
-        daily_bait_limit: 100,
-        max_team_members: 15,
-        features: {
-          setup_fee_cop: 400_000,
-          setup_fee_optional: true,
-          setup_fee_label: 'Opcional · $400.000 pago único',
-          unrestricted: true,
-          uncensored_ai: true,
-        },
-        is_active: true,
-        is_public: true,
+        ...base,
+        id: 'pro',
+        slug: 'pro',
+        name: 'Pro',
+        description: 'Unos 110 a 120 chats al día.',
+        price_cop: 290_000,
+        features: { ai_monthly_replies: 12_000, estimated_chats_month: 3_400, chats_per_day_label: '110 a 120', official_whatsapp_api: true },
         sort_order: 1,
       },
       {
-        id: 'blindado',
-        slug: 'blindado',
-        name: 'Blindado',
-        description:
-          'API oficial de WhatsApp. A partir de 1.000 chats/día aplican costos por mensaje.',
-        price_cop: 2_600_000,
-        price_usd_cents: 65000,
-        trial_bait_limit: 10,
-        daily_bait_limit: 100,
-        max_team_members: 50,
-        features: {
-          setup_fee_label: 'Según operación',
-          setup_fee_optional: true,
-          official_whatsapp_api: true,
-          message_costs_above_daily_chats: 1000,
-        },
-        is_active: true,
-        is_public: true,
+        ...base,
+        id: 'escala',
+        slug: 'escala',
+        name: 'Escala',
+        description: 'Unos 200 chats al día o más.',
+        price_cop: 390_000,
+        features: { ai_monthly_replies: 22_000, estimated_chats_month: 6_200, chats_per_day_label: '200 o más', official_whatsapp_api: true },
         sort_order: 2,
       },
     ];

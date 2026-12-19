@@ -7,6 +7,7 @@ from app.shared.core.deps import RequireViewer
 from app.infrastructure.persistence.database import get_db
 from app.domain.entities import Tenant
 from app.presentation.schemas.plans import SubscriptionSummaryResponse
+from app.application.billing.plan_price import summary_with_tenant_price
 from app.application.billing.subscription_service import (
     build_subscription_summary,
     get_tenant_subscription,
@@ -25,4 +26,5 @@ def get_my_subscription(current: RequireViewer, db: Session = Depends(get_db)):
     if subscription is None or subscription.plan is None:
         raise HTTPException(status_code=404, detail="Suscripción no encontrada")
 
-    return build_subscription_summary(tenant, subscription, subscription.plan)
+    summary = build_subscription_summary(tenant, subscription, subscription.plan)
+    return summary_with_tenant_price(db, tenant.id, summary)

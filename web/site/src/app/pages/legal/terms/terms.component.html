@@ -53,8 +53,11 @@
           somos agentes, representantes ni revendedores de Meta. Las marcas pertenecen a sus titulares.</li>
         <li>Las conexiones nuevas se hacen por la API oficial de WhatsApp Business Platform de Meta. Para
           conectarlas debes completar el registro de Meta y aceptar los términos de WhatsApp Business que Meta te
-          muestre. {{ legal.brand }} cobra solo el software. Los mensajes de WhatsApp, cuando Meta los cobre, los
-          factura Meta a la cuenta de WhatsApp Business de tu negocio.</li>
+          muestre. {{ legal.brand }} cobra solo el software. Los mensajes de WhatsApp los factura Meta a la cuenta
+          de WhatsApp Business de tu negocio. Para números de Colombia, la tarifa publicada de un mensaje de
+          respuesta es $2,95 hasta el 31 de diciembre de 2026 y $7,36 desde el 1 de enero de 2027, después de los
+          primeros 1.000 mensajes de servicio de cada mes. Una plantilla de promoción vale $46,02. Meta puede
+          cambiar esas tarifas.</li>
         <li>Las cuentas que ya estaban conectadas vinculando {{ legal.brand }} como dispositivo de WhatsApp, igual
           que WhatsApp Web, pueden seguir así hasta que su número pase a la API oficial. En esa vinculación tu
           celular debe mantenerse con conexión a internet. El paso a la API oficial se hace número por número.</li>
@@ -96,13 +99,12 @@
           <a routerLink="/mi-plan">Mi plan</a>.</li>
         <li><strong>Cupo mensual.</strong> El cupo del plan se reinicia cada 30 días desde su activación y no se
           acumula: las respuestas del cupo que no uses en ese periodo no pasan al siguiente.</li>
-        <li><strong>Recargas.</strong> Si necesitas más respuestas en un mes, puedes comprar paquetes adicionales.
-          Las recargas se pagan una sola vez, <strong>no vencen</strong> y se consumen después de agotar el cupo del
-          plan. Para usarlas, tu plan debe estar activo.</li>
-        <li><strong>Pausa por consumo.</strong> Cuando se agotan el cupo del plan y las recargas, el asistente deja de
+        <li><strong>Cambio de plan.</strong> Si necesitas más respuestas en un mes, puedes subir a un plan con un cupo
+          mayor. No vendemos recargas adicionales.</li>
+        <li><strong>Pausa por consumo.</strong> Cuando se agota el cupo del plan, el asistente deja de
           responder de forma automática (pausa segura) y tus asesores siguen atendiendo desde el panel. Te avisamos
-          por correo cuando tu consumo llegue al 80% y cuando se agote. Puedes reactivar la IA comprando una recarga
-          o cuando se reinicie el cupo mensual.</li>
+          por correo cuando tu consumo llegue al 80% y cuando se agote. Puedes reactivar la IA subiendo de plan
+          o cuando se reinicie el cupo mensual. Si ya tenías respuestas extra compradas, esas se siguen usando y no vencen.</li>
         <li>Cada pago activa el plan por el periodo elegido: 30 días (mensual), 90 días (trimestral) o 365 días
           (anual). Si renuevas antes de que venza, los días se suman al periodo vigente.</li>
         <li><strong>Cobro automático (opcional).</strong> Solo se activa si guardas una tarjeta o cuenta Nequi en
@@ -119,12 +121,12 @@
               Mi plan. Al cancelar no se vuelve a cobrar y conservas el acceso hasta el final del periodo pagado.</li>
           </ul>
         </li>
-        <li>Los planes trimestral y anual y las recargas son pagos únicos por el periodo o paquete elegido: no se
+        <li>Los planes trimestral y anual son pagos únicos por el periodo elegido: no se
           renuevan ni se cobran solos. Si no activas el cobro automático, para continuar debes pagar el siguiente
           periodo desde <a routerLink="/mi-plan">Mi plan</a>.</li>
         <li>Al vencer el periodo tienes {{ legal.graceDays }} días de gracia, durante los cuales el asistente sigue
-          funcionando. Después el plan queda con pago pendiente: el asistente deja de responder y las recargas no se
-          pueden usar hasta que renueves. Tus datos se conservan mientras la cuenta exista.</li>
+          funcionando. Después el plan queda con pago pendiente: el asistente deja de responder hasta que renueves.
+          Tus datos se conservan mientras la cuenta exista.</li>
         <li><strong>Cuentas que ya usaban {{ legal.brand }}.</strong> Las cuentas activas antes de esta versión de
           los términos conservan sus condiciones comerciales, incluido el precio que tengan acordado. Si en el futuro
           necesitamos cambiarlas, te avisaremos por escrito con al menos 30 días de anticipación y podrás cancelar
@@ -140,8 +142,8 @@
         al pago (artículo 47 de la Ley 1480 de 2011) escribiendo a
         <a [href]="'mailto:' + legal.supportEmail">{{ legal.supportEmail }}</a>; te devolvemos el dinero en máximo
         30 días calendario. También puedes solicitar la reversión del pago en los casos del artículo 51 de la misma
-        ley. Fuera de esos casos no hacemos reembolsos por periodos usados parcialmente. Las respuestas de recargas
-        o del cupo ya consumidas no son reembolsables; si ejerces el retracto dentro de plazo, devolvemos el valor de
+        ley. Fuera de esos casos no hacemos reembolsos por periodos usados parcialmente. Las respuestas del cupo
+        ya consumidas no son reembolsables; si ejerces el retracto dentro de plazo, devolvemos el valor de
         las respuestas no utilizadas.
       </p>
     </section>

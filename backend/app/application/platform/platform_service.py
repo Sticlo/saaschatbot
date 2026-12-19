@@ -406,7 +406,9 @@ def platform_overview(db: Session) -> dict[str, Any]:
         if sub.current_period_end is None:
             courtesy += 1
         else:
-            mrr += sub.plan.price_cop if sub.plan else 0
+            from app.application.billing.plan_price import monthly_price_for_tenant
+
+            mrr += monthly_price_for_tenant(db, t.id, sub.plan) if sub.plan else 0
 
     trials = [subs.get(t.id) for t in tenants if t.is_active and trial_is_running(subs.get(t.id), now)]
     ending = [
@@ -837,7 +839,7 @@ def update_tenant(
     if enforce_credits is not None and bool(enforce_credits) != bool(tenant.enforce_credits):
         tenant.enforce_credits = bool(enforce_credits)
         label = (
-            "Control de créditos activado (aplica límite de 20.000 + recargas)"
+            "Control de créditos activado (aplica el cupo del plan)"
             if tenant.enforce_credits
             else "Modo Legado activado (shadow mode: sin pausas ni alertas de créditos)"
         )
@@ -879,7 +881,7 @@ def update_tenant(
         changes.append(
             (
                 "platform.plan_credits_reset",
-                "Bolsa mensual reiniciada a 20.000 créditos",
+                "Bolsa mensual reiniciada al cupo del plan",
                 {"plan_credits": int(tenant.plan_credits or 0)},
             )
         )

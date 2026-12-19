@@ -203,7 +203,11 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       q: '¿Me pueden bloquear el número de WhatsApp?',
-      a: '«0 bloqueos» no es una promesa ciega. Omitel conecta por la API oficial y solo responde a quien te escribe. WhatsApp puede limitar un número si hay spam, reportes o un uso que Meta no permite. Si eso pasa, el panel te avisa y te acompañamos. Los mensajes de WhatsApp, cuando Meta los cobre, los factura Meta. Omitel cobra solo el software.',
+      a: '«0 bloqueos» no es una promesa ciega. Omitel conecta por la API oficial y solo responde a quien te escribe. WhatsApp puede limitar un número si hay spam, reportes o un uso que Meta no permite. Si eso pasa, el panel te avisa y te acompañamos. Los mensajes de WhatsApp los factura Meta a tu cuenta. Omitel cobra solo el software.',
+    },
+    {
+      q: '¿Cuánto cobra Meta por WhatsApp?',
+      a: 'Meta cobra a tu cuenta cada mensaje que sale de tu número, a un celular de Colombia. Hoy vale $2,95 por mensaje y, desde el 1 de enero de 2027, $7,36. Los primeros 1.000 mensajes de respuesta de cada mes no se cobran. Lo que te escribe el cliente vale $0. Una plantilla de promoción vale $46,02. Si el cliente llega por un anuncio de WhatsApp y respondes en las primeras 24 horas, esa conversación puede salir en $0 hasta por 7 días. Omitel no suma esa cuenta al plan: Básico $199.000, Pro $290.000 o Escala $390.000.',
     },
     {
       q: '¿La IA responde sola a todos?',
@@ -215,7 +219,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       q: '¿Qué pasa después de los 3 días gratis?',
-      a: 'La IA deja de responder hasta que actives un plan: Normal $200.000/mes, Pro sin restricciones $800.000/mes (montaje opcional) o Blindado $2.600.000/mes con API oficial. Puedes sumar Asesor de llamadas (+$500.000/mes). Tus chats quedan guardados. Sin contratos — cancelas cuando quieras.',
+      a: 'La IA deja de responder hasta que actives un plan. Básico $199.000 cubre unos 45 a 50 chats al día, con 5.000 respuestas. Pro $290.000, unos 110 a 120 chats al día, con 12.000 respuestas. Escala $390.000, unos 200 chats al día o más, con 22.000 respuestas. Ese estimado supone unas 3 o 4 respuestas por conversación. El valor es solo Omitel. WhatsApp lo cobra Meta a tu cuenta: hoy $2,95 por mensaje entregado, y $7,36 desde el 1 de enero de 2027, después de los primeros 1.000 del mes. Si un mes se acaban las respuestas, la IA se pausa y tu equipo sigue contestando. Tus chats quedan guardados. Sin contratos: cancelas cuando quieras.',
     },
   ];
 

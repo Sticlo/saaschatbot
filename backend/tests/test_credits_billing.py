@@ -273,36 +273,40 @@ def test_wompi_webhook_topup_and_subscription_cycles(client, monkeypatch):
     tag = uuid.uuid4().hex[:8]
     _, headers = _register(client, tag)
 
-    # 1. Crear orden de recarga +10.000 ($50.000 COP)
-    order_res = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "topup_10k"})
-    assert order_res.status_code == 200, order_res.text
-    order = order_res.json()
-    assert order["amount_cop"] == 50_000
-    assert order["credits_to_add"] == 10_000
-    ref = order["reference"]
+    blocked = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "topup_10k"})
+    assert blocked.status_code == 400
 
-    # Dejamos el tenant pausado con 0 créditos para comprobar reactivación instantánea
+    # Una recarga vieja, ya pagada, todavía puede acreditarse si la orden existe.
     engine, db = _new_db()
     try:
-        ord_row = db.query(PaymentOrder).filter(PaymentOrder.reference == ref).first()
-        tenant = db.get(Tenant, ord_row.tenant_id)
+        me = client.get("/api/v1/auth/me", headers=headers).json()
+        tenant = db.query(Tenant).filter(Tenant.id == me["tenant_id"]).one()
         tenant.plan_status = PlanStatus.PAUSED.value
         tenant.plan_credits = 0
         tenant.topup_credits = 0
         tenant.enforce_credits = True
+        order = PaymentOrder(
+            tenant_id=tenant.id,
+            reference=f"ord-legacy-{tag}",
+            concept="topup_10k",
+            amount_cop=50_000,
+            credits_to_add=10_000,
+            status="pending",
+            customer_email=f"cred-{tag}@test.com",
+        )
+        db.add(order)
         db.commit()
+        ref = order.reference
         tenant_id = tenant.id
     finally:
         db.close()
 
-    # 2. Checksum inválido -> 401
     event, checksum = _signed_wompi_event(
         tx_id="tx-topup-1", reference=ref, amount_in_cents=5_000_000
     )
     bad = client.post("/api/webhooks/wompi", json=event, headers={"X-Event-Checksum": "deadbeef"})
     assert bad.status_code == 401
 
-    # 3. Monto alterado -> no acredita
     tampered_event, tampered_cs = _signed_wompi_event(
         tx_id="tx-topup-bad", reference=ref, amount_in_cents=100_000
     )
@@ -311,33 +315,35 @@ def test_wompi_webhook_topup_and_subscription_cycles(client, monkeypatch):
     credits_before = client.get("/api/v1/billing/credits", headers=headers).json()
     assert credits_before["topup_credits"] == 0
 
-    # 4. Webhook válido -> suma +10.000 y reactiva IA al instante
     ok = client.post("/api/webhooks/wompi", json=event, headers={"X-Event-Checksum": checksum})
     assert ok.status_code == 200
 
-    # 5. Replay idempotente -> no duplica créditos
     ok2 = client.post("/api/webhooks/wompi", json=event, headers={"X-Event-Checksum": checksum})
     assert ok2.status_code == 200
 
     summary = client.get("/api/v1/billing/credits", headers=headers).json()
     assert summary["plan_status"] == PlanStatus.ACTIVE.value
     assert summary["topup_credits"] == 10_000
-    assert len(summary["packages"]) == 3
+    assert summary["packages"] == []
+    assert summary["plan_credits_limit"] == 5_000
     assert any(tx["type"] == "topup_purchase" and tx["amount"] == 10_000 for tx in summary["transactions"])
 
-    # 6. Suscripción anual ($2.000.000 COP) -> 365 días, reinicia plan_credits a 20.000 sin tocar topup_credits
-    sub_ord = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "subscription_annual"}).json()
-    assert sub_ord["amount_cop"] == 2_000_000
+    sub_ord = client.post(
+        "/api/v1/billing/orders",
+        headers=headers,
+        json={"concept": "subscription_annual", "plan_slug": "basico"},
+    ).json()
+    assert sub_ord["amount_cop"] == 1_990_000
     sub_evt, sub_cs = _signed_wompi_event(
         tx_id="tx-annual-1",
         reference=sub_ord["reference"],
-        amount_in_cents=200_000_000,
+        amount_in_cents=199_000_000,
     )
     assert client.post("/api/webhooks/wompi", json=sub_evt, headers={"X-Event-Checksum": sub_cs}).status_code == 200
 
     after_sub = client.get("/api/v1/billing/credits", headers=headers).json()
     assert after_sub["billing_cycle"] == BillingCycle.ANNUAL.value
-    assert after_sub["plan_credits"] == MONTHLY_PLAN_CREDITS
+    assert after_sub["plan_credits"] == 5_000
     assert after_sub["topup_credits"] == 10_000
 
     engine.dispose()

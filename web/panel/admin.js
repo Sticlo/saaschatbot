@@ -540,7 +540,7 @@
         <label for="admin-topup">Abonar créditos extra (no vencen)</label>
         <input type="number" id="admin-topup" min="-1000000" max="1000000" placeholder="10000" />
         <button type="button" class="admin-btn admin-btn-ghost" data-action="adjust-topup">Aplicar</button>
-        <button type="button" class="admin-btn admin-btn-ghost" data-action="reset-plan-credits">Reiniciar 20.000</button>
+        <button type="button" class="admin-btn admin-btn-ghost" data-action="reset-plan-credits">Reiniciar cupo</button>
       </div>
 
       <h3>Funciones y límites de esta empresa</h3>
@@ -767,7 +767,7 @@
       case "reset-ai":
         return patch({ reset_ai_today: true }, "Contador de IA reiniciado");
       case "enable-credits":
-        if (!confirm(`¿Activar el control de créditos (20.000/mes + pausa segura en 0) para ${name}?`)) return;
+        if (!confirm(`¿Activar el control de créditos (cupo del plan + pausa segura en 0) para ${name}?`)) return;
         return patch({ enforce_credits: true }, "Control de créditos activado");
       case "disable-credits":
         if (!confirm(`¿Pasar a ${name} a Modo Legado (sin pausar la IA aunque llegue a 0)?`)) return;
@@ -779,8 +779,8 @@
         return patch({ adjust_topup_credits: delta }, "Bolsa de créditos actualizada");
       }
       case "reset-plan-credits":
-        if (!confirm(`¿Reiniciar la bolsa mensual de ${name} a 20.000 créditos?`)) return;
-        return patch({ reset_plan_credits: true }, "Bolsa mensual reiniciada a 20.000");
+        if (!confirm(`¿Reiniciar la bolsa mensual de ${name} al cupo de su plan?`)) return;
+        return patch({ reset_plan_credits: true }, "Bolsa mensual reiniciada al cupo del plan");
       case "overrides":
         return patch({ overrides: collectOverrides() }, "Ajustes guardados");
       case "suspend":

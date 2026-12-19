@@ -34,6 +34,12 @@ export interface CheckoutStatus {
   failure_reason?: string | null;
 }
 
+export interface BoldReconcileResult {
+  activated: boolean;
+  checkout: CheckoutStatus | null;
+  order: PaymentOrderStatus | null;
+}
+
 export interface SubscriptionSummary {
   status: string;
   tenant_plan: string;

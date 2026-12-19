@@ -56,8 +56,25 @@ def test_authorized_email_can_still_use_qr(monkeypatch):
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
     session = SimpleNamespace(provider="evolution", last_connected_at=None, status="disconnected")
     whatsapp_api._reject_new_qr_when_official_signup_is_on(
-        _db(session, ["kofix459@gmail.com"]), _tenant()
+        _db(session, ["hotelcannesmedellin@gmail.com"]), _tenant()
     )
+
+
+def test_personal_email_cannot_use_qr_when_official_signup_is_on(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
+    monkeypatch.setattr(
+        settings,
+        "legacy_qr_emails",
+        "bajoelcieloglamping@gmail.com,hotelcannesmedellin@gmail.com,rineventos@gmail.com",
+    )
+    session = SimpleNamespace(provider="evolution", last_connected_at=None, status="disconnected")
+    with pytest.raises(HTTPException) as exc:
+        whatsapp_api._reject_new_qr_when_official_signup_is_on(
+            _db(session, ["kofix459@gmail.com"]), _tenant()
+        )
+    assert exc.value.status_code == 409
 
 
 def test_previously_linked_account_outside_the_list_cannot_use_qr(monkeypatch):

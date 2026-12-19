@@ -116,6 +116,7 @@ class CreditSummaryResponse(BaseModel):
 
 class PaymentOrderCreateRequest(BaseModel):
     concept: str = Field(min_length=3, max_length=40)
+    plan_slug: Optional[str] = Field(default=None, max_length=40)
 
 
 class PaymentOrderCreateResponse(BaseModel):
@@ -144,3 +145,9 @@ class PaymentOrderStatusResponse(BaseModel):
     gateway_tx_id: Optional[str] = None
     paid_at: Optional[datetime] = None
     failure_reason: Optional[str] = None
+
+
+class BoldReconcileResponse(BaseModel):
+    activated: bool
+    checkout: Optional[CheckoutStatusResponse] = None
+    order: Optional[PaymentOrderStatusResponse] = None
