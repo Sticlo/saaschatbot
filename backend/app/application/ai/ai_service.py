@@ -2552,17 +2552,13 @@ def process_ai_reply(
             db, conversation_id, message
         )
 
-    if not is_target():
-        log.debug("IA skip: hay mensaje más reciente conv=%s", conversation_id)
-        return True
-    opening = _is_textless_opening(db, conversation_id, message)
-
     if not should_ai_respond(tenant, conversation):
         reason = ai_block_reason(tenant, conversation) or "desconocido"
         log.info("IA skip conv=%s: %s", conversation_id, reason)
         return True
 
     # Freno de seguridad de créditos ANTES de invocar Gemini (audio/imagen), clasificadores o DeepSeek.
+    # Un audio sin transcripción no puede saltarse este freno: el chat igual pasa a atención humana.
     credit_check = can_process_ai(db, tenant)
     if not credit_check.allowed:
         log.warning("IA bloqueada por saldo tenant=%s conv=%s: %s", tenant_id, conversation_id, credit_check.reason)
@@ -2573,6 +2569,11 @@ def process_ai_reply(
             reason=credit_check.reason or "Sin créditos de IA disponibles",
         )
         return True
+
+    if not is_target():
+        log.debug("IA skip: hay mensaje más reciente conv=%s", conversation_id)
+        return True
+    opening = _is_textless_opening(db, conversation_id, message)
 
     # Chat «nuevo» en Omitel: el asesor pudo llevar la venta en el celular y el historial
     # no llegó por webhook (LID / sync). Hidratar antes de saludar como bienvenida.
