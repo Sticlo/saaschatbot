@@ -5,6 +5,7 @@ export interface BillingConfig {
   sync_enabled?: boolean;
   auto_renew_enabled?: boolean;
   api_base?: string | null;
+  provider?: 'wompi' | 'bold' | string;
 }
 
 export interface CheckoutSession {
@@ -18,6 +19,9 @@ export interface CheckoutSession {
   plan_name: string;
   customer_email: string;
   customer_name: string;
+  provider?: string;
+  amount_cop?: number;
+  description?: string;
 }
 
 export interface CheckoutStatus {
@@ -152,6 +156,8 @@ export interface PaymentOrderSession {
   redirect_url: string;
   customer_email: string;
   customer_name: string;
+  provider?: string;
+  description?: string;
 }
 
 export interface PaymentOrderStatus {

@@ -33,6 +33,8 @@ def test_list_public_plans(client: TestClient):
     assert plans[1]["features"]["setup_fee_cop"] == 400_000
     assert plans[1]["features"]["setup_fee_optional"] is True
     assert plans[1]["features"]["uncensored_ai"] is True
+    assert plans[0]["features"]["official_whatsapp_api"] is True
+    assert plans[0]["price_cop"] == 200_000
     assert plans[2]["features"]["official_whatsapp_api"] is True
     assert plans[2]["features"]["message_costs_above_daily_chats"] == 1000
     assert plans[0]["trial_bait_limit"] == 10

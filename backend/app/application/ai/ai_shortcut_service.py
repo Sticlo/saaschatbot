@@ -706,6 +706,95 @@ def _named_product_in_thread(
     return None
 
 
+_GENERIC_NAME_WORDS = frozenset(
+    {"habitacion", "habitaciones", "cuarto", "cuartos", "persona", "personas", "pax"}
+)
+_NUM_WORDS = {
+    "un": 1, "uno": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6,
+    "siete": 7, "ocho": 8,
+}
+_NUM_TOKEN = r"(\d{1,2}|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho)"
+_PARTY_COUNT_RES = (
+    re.compile(rf"\b{_NUM_TOKEN}\s+(?:personas?|adultos?|huespedes?|pax)\b"),
+    re.compile(rf"\bsomos\s+{_NUM_TOKEN}\b"),
+    # «para dos» sí; «para un fin de semana» / «para una noche» no (por eso sin un/uno/una).
+    re.compile(
+        r"\bpara\s+(\d{1,2}|dos|tres|cuatro|cinco|seis|siete|ocho)\b(?!\s*(?:noches?|dias?))"
+    ),
+)
+_COUPLE_RE = re.compile(
+    r"\bpareja\b|\bnovi[oa]\b|\bespos[oa]\b|\bmarido\b|\bnosotros\s+dos\b|\blos\s+dos\b"
+    r"|\bmi\s+y\s+mi\b|\bmi\s+pareja\b|\bmi\s+amig[oa]\b"
+)
+_SOLO_RE = re.compile(r"\bsolo\s+yo\b|\bsolita\b|\bsolito\b|\bsolo\s+para\s+mi\b|\bpara\s+mi\s+solo\b")
+_GROUP_RE = re.compile(r"\bfamilia\b|\bfamiliar\b|\bgrupo\b|\bamigos\b|\bniños\b|\bninos\b|\bhijos\b")
+
+
+def party_size(text: str) -> Optional[int]:
+    """Cuántas personas dice el texto («dos personas», «somos 4», «mi pareja»…). None si no lo dice."""
+    plain = _plain(text or "")
+    if not plain:
+        return None
+    found: list[int] = []
+    for rx in _PARTY_COUNT_RES:
+        for m in rx.finditer(plain):
+            tok = m.group(1)
+            n = int(tok) if tok.isdigit() else _NUM_WORDS.get(tok)
+            if n and 1 <= n <= 20:
+                found.append(n)
+    if found:
+        return max(found)
+    if _SOLO_RE.search(plain):
+        return 1
+    if _COUPLE_RE.search(plain):
+        return 2
+    if _GROUP_RE.search(plain):
+        return 3
+    return None
+
+
+_CAPACITY_RANGE_RE = re.compile(r"\bde\s+(\d{1,2})\s+a\s+(\d{1,2})\s+personas?\b")
+_CAPACITY_ONE_RE = re.compile(r"\b(?:para\s+)?(\d{1,2})\s+personas?\b")
+
+
+def product_capacity(product) -> Optional[tuple[int, int]]:
+    """(mín, máx) de personas que dice el nombre o los detalles: «(2 personas)», «de 2 a 4 personas»."""
+    for raw in (getattr(product, "name", "") or "", getattr(product, "details", "") or ""):
+        plain = _plain(raw)
+        m = _CAPACITY_RANGE_RE.search(plain)
+        if m:
+            lo, hi = int(m.group(1)), int(m.group(2))
+            return (min(lo, hi), max(lo, hi))
+        m = _CAPACITY_ONE_RE.search(plain)
+        if m:
+            n = int(m.group(1))
+            return (n, n)
+    return None
+
+
+def _product_by_party_size(products: list, *texts: str):
+    """Habitación que corresponde al número de personas del cliente (1 → sencilla, 2 → doble,
+    3-4 → familiar). Solo si al menos dos productos declaran su capacidad."""
+    capacities = [(p, product_capacity(p)) for p in products]
+    capacities = [(p, c) for p, c in capacities if c is not None]
+    if len(capacities) < 2:
+        return None
+    size = None
+    for text in texts:
+        size = party_size(text)
+        if size is not None:
+            break
+    if size is None:
+        return None
+    fitting = [(p, c) for p, c in capacities if c[0] <= size <= c[1]]
+    if fitting:
+        # La de rango más ajustado: 2 personas → Doble (2-2) antes que Familiar (2-4).
+        fitting.sort(key=lambda item: (item[1][1] - item[1][0], item[1][1]))
+        return fitting[0][0]
+    # Más gente de la que cabe en cualquiera: la de mayor capacidad.
+    return max(capacities, key=lambda item: item[1][1])[0]
+
+
 def _best_product(text: str, products: list):
     by_model = _match_product_by_model(text, products, require_photos=True)
     if by_model is not None:
@@ -714,6 +803,11 @@ def _best_product(text: str, products: list):
     scored = []
     for product in products:
         words = [w for w in re.split(r"\W+", _plain(product.name)) if len(w) >= 3]
+        # «habitación» / «personas» están en todas las habitaciones: no distinguen una de otra
+        # (antes «para dos personas» le daba punto a la Sencilla «(1 persona)» y ganaba el empate).
+        distinctive = [w for w in words if w not in _GENERIC_NAME_WORDS]
+        if distinctive:
+            words = distinctive
         # Marca genérica sola no debe ganar: muchas KANSEW distintas.
         score = sum(1 for w in words if f" {w} " in text or f" {w}s " in text)
         if score:
@@ -783,9 +877,13 @@ def infer_photo_ref(
         return product_ref(named)
 
     # Sin modelo claro en el hilo: heurística suave (habitaciones / un solo producto).
-    named = (
-        _best_product(f"{client_text} {message}", with_photos)
-    )
+    # 1) Lo que NOMBRA el cliente («la familiar»); 2) cuántas personas dice (1 → sencilla,
+    # 2 → doble, 3-4 → familiar); 3) lo que nombra la respuesta de la IA.
+    named = _best_product(client_text, with_photos)
+    if named is None:
+        named = _product_by_party_size(with_photos, client_text, *recent[:4], message)
+    if named is None:
+        named = _best_product(f"{client_text} {message}", with_photos)
     if named is None:
         for text in recent:
             named = _best_product(text, with_photos)

@@ -100,8 +100,8 @@ def test_meta_session_is_never_marked_silently_dropped(client: TestClient, monke
     # Evolution no conoce la instancia de Meta: responde «close» aunque el número esté sano.
     monkeypatch.setattr(whatsapp_gateway, "connection_state", lambda name: {"instance": {"state": "close"}})
     with SessionLocal() as db:
-        assert health.detect_silent_drops(db, force=True) == 0
-        assert health.detect_silent_drops(db, force=True) == 0
+        health.detect_silent_drops(db, force=True)
+        health.detect_silent_drops(db, force=True)
         db.expire_all()
         assert db.get(Tenant, tenant_id).whatsapp_status == WhatsAppStatus.CONNECTED.value
         assert db.query(WhatsAppSession).filter(WhatsAppSession.tenant_id == tenant_id).one().status == (

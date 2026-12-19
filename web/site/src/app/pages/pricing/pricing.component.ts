@@ -6,11 +6,12 @@ import { Subscription, combineLatest } from 'rxjs';
 import { whatsappUrl } from '../../core/contact';
 import { ShellComponent } from '../../layout/shell/shell.component';
 import { Plan } from '../../core/models/plan.model';
-import { CheckoutStatus, SubscriptionSummary } from '../../core/models/billing.model';
+import { CheckoutSession, CheckoutStatus, PaymentOrderSession, PaymentOrderStatus, SubscriptionSummary } from '../../core/models/billing.model';
 import { PlansService } from '../../core/services/plans.service';
 import { appUrl } from '../../core/oauth-url';
 import { BillingService } from '../../core/services/billing.service';
 import { SessionService } from '../../core/services/session.service';
+import { openBoldCheckout, takePendingPayment } from '../../core/bold-checkout';
 
 export interface PlanFeature {
   text: string;
@@ -18,8 +19,17 @@ export interface PlanFeature {
   highlight?: boolean;
 }
 
-/** Página de pago oficial de Wompi (sandbox o producción según la llave pública). */
-const WOMPI_WEB_CHECKOUT = 'https://checkout.wompi.co/p/';
+type BillingCycle = 'mensual' | 'trimestral' | 'anual';
+
+interface CycleView {
+  monthly: number;
+  charge: number;
+  old: number | null;
+  unit: string;
+  ribbon: string;
+  text: string;
+}
+
 const CHECKOUT_POLL_MS = 3000;
 const CHECKOUT_POLL_ATTEMPTS = 40;
 
@@ -74,6 +84,194 @@ export class PricingComponent implements OnInit, OnDestroy {
     'Hola, quiero el add-on de Asesor de llamadas (+$500.000/mes) en mi plan Omitel.',
   );
 
+  /** Oferta de la vista previa local. El cobro real del plan pro sigue en el backend. */
+  private readonly freeMeta = 1000;
+  private readonly replyCap = 20000;
+  private readonly packSize = 10000;
+  private readonly packPrice = 50000;
+  /** Tarifa Meta en COP por mensaje entregado a un número de Colombia. */
+  private readonly metaServiceRateUntil2026 = 2.9455;
+  private readonly metaServiceRateFrom2027 = 7.3638;
+  private readonly metaMarketingRate = 46.0227;
+  /** 1 de enero de 2027, 00:00 en Colombia. */
+  private readonly metaRateChangeAt = Date.parse('2027-01-01T05:00:00.000Z');
+  private readonly cycles: Record<BillingCycle, CycleView> = {
+    mensual: {
+      monthly: 200_000,
+      charge: 200_000,
+      old: null,
+      unit: '/mes',
+      ribbon: 'Facturación mensual',
+      text: 'Sin contratos de permanencia · Cancela cuando quieras.',
+    },
+    trimestral: {
+      monthly: 180_000,
+      charge: 540_000,
+      old: 600_000,
+      unit: '/3 meses',
+      ribbon: 'Pago trimestral · Ahorras 10%',
+      text: 'Equivale a $180.000/mes (Ahorras $60.000 COP).',
+    },
+    anual: {
+      monthly: 166_667,
+      charge: 2_000_000,
+      old: 2_400_000,
+      unit: '/año',
+      ribbon: 'Pago anual · 2 meses gratis',
+      text: 'Equivale a $166.667/mes (Ahorras $400.000 COP).',
+    },
+  };
+
+  cycle: BillingCycle = 'mensual';
+  chatsDay = 50;
+  perChat = 4;
+  days = 30;
+  ads = true;
+
+  get cycleView(): CycleView {
+    return this.cycles[this.cycle];
+  }
+
+  get chatsMes(): number {
+    return this.chatsDay * this.days;
+  }
+
+  get respuestasMes(): number {
+    return this.chatsMes * this.perChat;
+  }
+
+  get paquetesExtra(): number {
+    return this.respuestasMes > this.replyCap
+      ? Math.ceil((this.respuestasMes - this.replyCap) / this.packSize)
+      : 0;
+  }
+
+  get pagoOmitel(): number {
+    return Math.round(this.cycleView.monthly + this.paquetesExtra * this.packPrice);
+  }
+
+  get metaServiceRate(): number {
+    return Date.now() >= this.metaRateChangeAt
+      ? this.metaServiceRateFrom2027
+      : this.metaServiceRateUntil2026;
+  }
+
+  get metaRateGoesUpSoon(): boolean {
+    return Date.now() < this.metaRateChangeAt;
+  }
+
+  get metaMarketingRateCop(): number {
+    return this.metaMarketingRate;
+  }
+
+  get metaServiceRateNext(): number {
+    return this.metaServiceRateFrom2027;
+  }
+
+  get pagoMeta(): number {
+    if (this.ads) {
+      return 0;
+    }
+    return Math.round(Math.max(0, this.respuestasMes - this.freeMeta) * this.metaServiceRate);
+  }
+
+  get pagoTotal(): number {
+    return this.pagoOmitel + this.pagoMeta;
+  }
+
+  get omitelNote(): string {
+    if (this.paquetesExtra === 0) {
+      return 'Cubierto 100% por las 20.000 respuestas incluidas en tu plan.';
+    }
+    const label = this.paquetesExtra === 1 ? 'paquete adicional' : 'paquetes adicionales';
+    return `Incluye ${this.paquetesExtra} ${label} de 10.000 respuestas ($50.000 COP c/u · no vencen).`;
+  }
+
+  get metaNote(): string {
+    return this.ads
+      ? 'Los chats que llegan desde tus anuncios no generan cobro de Meta en este periodo.'
+      : `Se debita directo de tu tarjeta en Meta: ${this.formatRate(this.metaServiceRate)} por cada respuesta después de las primeras 1.000.`;
+  }
+
+  get offerPlan(): Plan | undefined {
+    return this.plans.find((plan) => plan.slug === 'pro');
+  }
+
+  get canActivateOffer(): boolean {
+    if (this.checkoutLoading || !this.offerPlan) {
+      return false;
+    }
+    return !this.isCurrentPlan(this.offerPlan);
+  }
+
+  get offerCtaLabel(): string {
+    if (this.checkoutLoading) {
+      return 'Abriendo pago…';
+    }
+    if (this.offerPlan && this.isCurrentPlan(this.offerPlan)) {
+      return 'Plan activo';
+    }
+    return 'Activar mi bot con soporte →';
+  }
+
+  setCycle(cycle: BillingCycle): void {
+    this.cycle = cycle;
+  }
+
+  setAds(value: boolean): void {
+    this.ads = value;
+  }
+
+  setChatsDay(value: string): void {
+    this.chatsDay = Math.max(0, Number(value) || 0);
+  }
+
+  setPerChat(value: string): void {
+    this.perChat = Math.max(0, Number(value) || 0);
+  }
+
+  setDays(value: string): void {
+    const days = Number(value) || 1;
+    this.days = Math.min(31, Math.max(1, days));
+  }
+
+  formatPlain(value: number): string {
+    return `$${String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+  }
+
+  formatCount(value: number): string {
+    return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  formatRate(value: number): string {
+    const [whole, frac] = value.toFixed(2).split('.');
+    return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${frac}`;
+  }
+
+  activateOffer(): void {
+    if (!this.canActivateOffer) {
+      return;
+    }
+    if (!this.loggedIn) {
+      this.router.navigate(['/registro'], { queryParams: { cycle: this.cycle } });
+      return;
+    }
+    if (!this.billingEnabled) {
+      const plan = this.offerPlan;
+      if (plan) {
+        window.open(this.manualActivationUrl(plan), '_blank', 'noopener');
+      }
+      return;
+    }
+    this.startOfferOrder();
+  }
+
+  private offerConcept(): string {
+    if (this.cycle === 'trimestral') return 'subscription_quarterly';
+    if (this.cycle === 'anual') return 'subscription_annual';
+    return 'subscription_monthly';
+  }
+
   ngOnInit(): void {
     this.plans = this.fallbackPlans();
 
@@ -81,6 +279,10 @@ export class PricingComponent implements OnInit, OnDestroy {
       return;
     }
     window.addEventListener('pageshow', this.onPageShow);
+    const pending = takePendingPayment();
+    if (pending) {
+      this.finishCheckoutReturn(pending, null);
+    }
 
     this.plansService.listPublicPlans().subscribe({
       next: (plans) => {
@@ -123,18 +325,32 @@ export class PricingComponent implements OnInit, OnDestroy {
     });
 
     this.route.queryParamMap.subscribe((params) => {
-      if (params.get('checkout') === 'done') {
-        const ref = params.get('ref');
+      if (params.get('checkout') === 'done' || params.get('bold-order-id')) {
+        const ref = params.get('ref') || params.get('bold-order-id');
         const wompiId = params.get('id');
         if (ref) {
           this.finishCheckoutReturn(ref, wompiId);
         }
         this.router.navigate([], {
           relativeTo: this.route,
-          queryParams: { checkout: null, ref: null, id: null, env: null },
+          queryParams: {
+            checkout: null,
+            ref: null,
+            id: null,
+            env: null,
+            'bold-order-id': null,
+            'bold-tx-status': null,
+          },
           queryParamsHandling: 'merge',
           replaceUrl: true,
         });
+        return;
+      }
+      const cycle = params.get('cycle');
+      if (cycle === 'mensual' || cycle === 'trimestral' || cycle === 'anual') {
+        this.cycle = cycle;
+        this.pendingOffer = true;
+        this.maybeStartOfferCheckout();
         return;
       }
       const planSlug = params.get('plan');
@@ -162,6 +378,7 @@ export class PricingComponent implements OnInit, OnDestroy {
   };
 
   private pendingPlanSlug: string | null = null;
+  private pendingOffer = false;
   /** Pago único en la página de Wompi (PSE, etc.) en vez de guardar la tarjeta para cobro automático. */
   private payOnce = false;
   private autoRenewEnabled = false;
@@ -176,7 +393,19 @@ export class PricingComponent implements OnInit, OnDestroy {
     }
   }
 
+  private maybeStartOfferCheckout(): void {
+    if (!this.pendingOffer || !this.loggedIn || this.checkoutLoading || !this.configLoaded) {
+      return;
+    }
+    if (!this.billingEnabled || !this.canActivateOffer) {
+      return;
+    }
+    this.pendingOffer = false;
+    this.startOfferOrder();
+  }
+
   private maybeStartPlanCheckout(): void {
+    this.maybeStartOfferCheckout();
     if (!this.loggedIn || !this.pendingPlanSlug || this.checkoutLoading || !this.configLoaded) {
       return;
     }
@@ -304,6 +533,27 @@ export class PricingComponent implements OnInit, OnDestroy {
     );
   }
 
+  private startOfferOrder(): void {
+    this.checkoutError = '';
+    this.checkoutSuccess = '';
+    this.checkoutLoading = true;
+    this.activePlanSlug = this.offerPlan?.slug ?? 'pro';
+    this.billing.createOrder(this.offerConcept()).subscribe({
+      next: (session) => {
+        void this.openPayment(session).catch((err: Error) => {
+          this.checkoutLoading = false;
+          this.activePlanSlug = null;
+          this.checkoutError = err.message || 'No pudimos abrir el pago. Intenta de nuevo.';
+        });
+      },
+      error: (err) => {
+        this.checkoutLoading = false;
+        this.activePlanSlug = null;
+        this.checkoutError = err?.error?.detail || 'No pudimos iniciar el pago. Intenta de nuevo.';
+      },
+    });
+  }
+
   private async startCheckout(planSlug: string): Promise<void> {
     this.checkoutError = '';
     this.checkoutSuccess = '';
@@ -312,17 +562,11 @@ export class PricingComponent implements OnInit, OnDestroy {
 
     this.billing.createCheckout(planSlug).subscribe({
       next: (session) => {
-        const params = new URLSearchParams({
-          'public-key': session.public_key,
-          currency: session.currency,
-          'amount-in-cents': String(session.amount_in_cents),
-          reference: session.reference,
-          'signature:integrity': session.integrity_signature,
-          'redirect-url': session.redirect_url,
-          'customer-data:email': session.customer_email,
-          'customer-data:full-name': session.customer_name,
+        void this.openPayment(session).catch((err: Error) => {
+          this.checkoutLoading = false;
+          this.activePlanSlug = null;
+          this.checkoutError = err.message || 'No pudimos abrir el pago. Intenta de nuevo.';
         });
-        window.location.assign(`${WOMPI_WEB_CHECKOUT}?${params.toString()}`);
       },
       error: (err) => {
         this.checkoutLoading = false;
@@ -333,7 +577,35 @@ export class PricingComponent implements OnInit, OnDestroy {
     });
   }
 
+  private async openPayment(session: CheckoutSession | PaymentOrderSession): Promise<void> {
+    const amountCop = 'amount_cop' in session && session.amount_cop
+      ? session.amount_cop
+      : Math.round(session.amount_in_cents / 100);
+    if (session.provider !== 'bold') {
+      throw new Error('El pago en línea no está disponible en este momento.');
+    }
+    await openBoldCheckout({
+      orderId: session.reference,
+      amountCop,
+      currency: session.currency,
+      apiKey: session.public_key,
+      integritySignature: session.integrity_signature,
+      description: session.description || ('plan_name' in session ? session.plan_name : session.label),
+      redirectionUrl: session.redirect_url,
+      customerEmail: session.customer_email,
+      customerName: session.customer_name,
+    });
+    this.checkoutLoading = false;
+    this.activePlanSlug = null;
+    this.finishCheckoutReturn(session.reference, null);
+  }
+
   private finishCheckoutReturn(reference: string, wompiTransactionId: string | null): void {
+    takePendingPayment();
+    if (reference.startsWith('ord-')) {
+      this.pollOrder(reference);
+      return;
+    }
     if (wompiTransactionId) {
       this.confirmCheckout(reference, wompiTransactionId);
       return;
@@ -342,7 +614,7 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   private confirmCheckout(reference: string, transactionId: string): void {
-    this.checkoutInfo = 'Confirmando tu pago con Wompi…';
+    this.checkoutInfo = 'Confirmando tu pago…';
     this.billing.syncCheckout(reference, transactionId).subscribe({
       next: (status) => {
         if (!this.showCheckoutResult(status)) this.pollCheckout(reference);
@@ -352,7 +624,7 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   private pollCheckout(reference: string, attempt = 0): void {
-    this.checkoutInfo = 'Confirmando tu pago con Wompi…';
+    this.checkoutInfo = 'Confirmando tu pago…';
     this.billing.getCheckoutStatus(reference).subscribe({
       next: (status) => {
         if (this.showCheckoutResult(status)) return;
@@ -361,13 +633,48 @@ export class PricingComponent implements OnInit, OnDestroy {
           return;
         }
         this.checkoutInfo =
-          'Wompi todavía está procesando tu pago (con PSE puede tardar unos minutos). Tu plan se activa solo apenas se confirme; recarga esta página más tarde.';
+          'Si ya pagaste, tu plan se activa apenas Bold lo confirme. Si cerraste el pago, puedes intentarlo de nuevo.';
       },
       error: () => {
         this.checkoutInfo = '';
         this.checkoutError = 'No pudimos consultar tu pago. Recarga la página en un momento.';
       },
     });
+  }
+
+  private pollOrder(reference: string, attempt = 0): void {
+    this.checkoutInfo = 'Confirmando tu pago…';
+    this.billing.getOrderStatus(reference).subscribe({
+      next: (status) => {
+        if (this.showOrderResult(status)) return;
+        if (attempt < CHECKOUT_POLL_ATTEMPTS) {
+          window.setTimeout(() => this.pollOrder(reference, attempt + 1), CHECKOUT_POLL_MS);
+          return;
+        }
+        this.checkoutInfo =
+          'Si ya pagaste, tu plan se activa apenas Bold lo confirme. Si cerraste el pago, puedes intentarlo de nuevo.';
+      },
+      error: () => {
+        this.checkoutInfo = '';
+        this.checkoutError = 'No pudimos consultar tu pago. Recarga la página en un momento.';
+      },
+    });
+  }
+
+  private showOrderResult(status: PaymentOrderStatus): boolean {
+    if (status.status === 'approved') {
+      this.checkoutInfo = '';
+      this.checkoutSuccess = '¡Listo! Tu plan está activo.';
+      this.session.refreshSubscription();
+      this.session.refresh();
+      return true;
+    }
+    if (status.status === 'declined') {
+      this.checkoutInfo = '';
+      this.checkoutError = `El pago no fue aprobado${status.failure_reason ? ': ' + status.failure_reason : ''}. Puedes intentarlo de nuevo.`;
+      return true;
+    }
+    return false;
   }
 
   /** true si el pago ya terminó (aprobado o rechazado). */
@@ -381,7 +688,7 @@ export class PricingComponent implements OnInit, OnDestroy {
     }
     if (status.status === 'declined' || status.status === 'error') {
       this.checkoutInfo = '';
-      this.checkoutError = `Wompi no aprobó el pago${status.failure_reason ? ': ' + status.failure_reason : ''}. No se te cobró nada; puedes intentarlo de nuevo.`;
+      this.checkoutError = `El pago no fue aprobado${status.failure_reason ? ': ' + status.failure_reason : ''}. Puedes intentarlo de nuevo.`;
       return true;
     }
     return false;

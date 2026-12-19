@@ -2,11 +2,8 @@
   <section class="pricing-light-zone">
     <div class="container pricing-page">
       <div class="section-head">
-        <h1>Planes Omitel</h1>
-        <p class="lead">
-          Tres planes según tu operación. Puedes sumar Asesor de llamadas (+$500.000/mes) a cualquiera.
-          Tú cierras en Interesados; Omitel atiende el inicio.
-        </p>
+        <h1>Un solo plan, todo incluido</h1>
+        <p class="lead">Sin sorpresas: ves lo que pagas a Omitel y lo que pagas a Meta.</p>
       </div>
 
       <div class="billing-banner" *ngIf="loggedIn">
@@ -24,121 +21,154 @@
       <p class="checkout-alert muted" role="status" *ngIf="checkoutInfo && !checkoutSuccess && !checkoutError">{{ checkoutInfo }}</p>
       <p class="checkout-alert error" *ngIf="checkoutError">{{ checkoutError }}</p>
 
-      <div class="payments-trust" *ngIf="billingEnabled">
-        <span class="payments-badge" *ngIf="billingSandbox">Modo prueba Wompi</span>
-        <span>Pago seguro con</span>
-        <strong>Tarjeta · PSE · Nequi</strong>
-        <span class="payments-note">Cobro automático cada 30 días · cancela cuando quieras desde Mi plan</span>
+      <div class="cycle-wrap">
+        <div class="cycle" role="tablist" aria-label="Ciclo de facturación">
+          <button
+            type="button"
+            role="tab"
+            class="cycle-tab"
+            [class.active]="cycle === 'mensual'"
+            [attr.aria-selected]="cycle === 'mensual'"
+            (click)="setCycle('mensual')"
+          >Mensual</button>
+          <button
+            type="button"
+            role="tab"
+            class="cycle-tab"
+            [class.active]="cycle === 'trimestral'"
+            [attr.aria-selected]="cycle === 'trimestral'"
+            (click)="setCycle('trimestral')"
+          >Trimestral <span class="cycle-badge">-10%</span></button>
+          <button
+            type="button"
+            role="tab"
+            class="cycle-tab"
+            [class.active]="cycle === 'anual'"
+            [attr.aria-selected]="cycle === 'anual'"
+            (click)="setCycle('anual')"
+          >Anual <span class="cycle-badge">2 meses gratis</span></button>
+        </div>
       </div>
 
-      <p class="checkout-alert muted" *ngIf="loggedIn && !billingEnabled">
-        Activa tu plan por WhatsApp: te enviamos los datos para pagar por Nequi o transferencia y lo
-        activamos apenas confirmemos el pago.
-      </p>
-
-      <div class="plans-grid" [class.single]="plans.length === 1" [class.triple]="plans.length >= 3">
-        <article
-          class="plan-card"
-          [class.featured]="isFeatured(plan)"
-          *ngFor="let plan of plans"
-        >
-          <div class="plan-ribbon" *ngIf="ribbonLabel(plan) as label">{{ label }}</div>
-
-          <div class="plan-inner">
-            <div class="plan-head">
-              <div class="plan-title-row">
-                <h2>{{ plan.name }}</h2>
-              </div>
-              <p class="plan-desc">{{ plan.description }}</p>
-
-              <div class="price-block">
-                <div class="price-now">
-                  <span class="price">{{ formatCop(plan.price_cop) }}</span>
-                  <span class="price-period">/mes</span>
-                </div>
-              </div>
-              <p class="setup-fee" *ngIf="showSetupFee(plan)">
-                <span class="setup-label">Montaje</span>
-                <strong [class.setup-free]="isSetupFree(plan)">{{ setupFeeLabel(plan) }}</strong>
-              </p>
-              <p class="price-extra" *ngIf="planExtraNote(plan) as extra">{{ extra }}</p>
-              <p class="price-addon-hint">
-                Opcional · Asesor de llamadas +{{ formatCop(voiceAddonCop) }}/mes
-              </p>
-              <p class="price-note">
-                Se renueva solo cada 30 días; cancela cuando quieras.
-              </p>
-
+      <div class="pricing-split">
+        <article class="offer-card">
+          <div class="offer-ribbon">{{ cycleView.ribbon }}</div>
+          <div class="offer-body">
+            <h2 class="offer-name">Tu Vendedor IA 24/7</h2>
+            <p class="offer-desc">Atiende, cotiza y agenda citas por WhatsApp en segundos, mientras tú te enfocas en cerrar ventas.</p>
+            <div>
+              <div class="price-old" *ngIf="cycleView.old">{{ formatPlain(cycleView.old) }}</div>
+              <div class="offer-price">{{ formatPlain(cycleView.charge) }} <small>{{ cycleView.unit }}</small></div>
+              <div class="price-cycle">{{ cycleView.text }}</div>
+            </div>
+            <p class="offer-fine">Tarifa fija de Omitel. Si tus clientes llegan desde anuncios de WhatsApp y respondes en las primeras 24 horas, Meta no cobra esa conversación hasta por 7 días.</p>
+            <div>
               <button
                 type="button"
-                class="plan-cta plan-cta-solid"
-                [class.plan-cta-active]="isCurrentPlan(plan)"
-                [disabled]="!canSelectPlan(plan)"
-                (click)="onPlanSelect(plan)"
+                class="offer-btn"
+                [disabled]="!canActivateOffer"
+                (click)="activateOffer()"
               >
-                {{
-                  checkoutLoading && activePlanSlug === plan.slug
-                    ? 'Abriendo Wompi…'
-                    : ctaLabel(plan)
-                }}
+                {{ offerCtaLabel }}
               </button>
+              <p class="btn-sub">✓ Te lo dejamos configurado y funcionando con tu negocio</p>
             </div>
-
-            <div class="plan-body">
-              <h3 class="features-title">Qué incluye</h3>
-              <ul class="feature-list">
-                <li
-                  *ngFor="let item of featuresFor(plan)"
-                  [class.highlight]="item.highlight"
-                >
-                  <span class="check" aria-hidden="true"></span>
-                  <span class="feature-text">
-                    {{ item.text }}
-                    <span class="feature-tag" *ngIf="item.tag">{{ item.tag }}</span>
-                  </span>
-                </li>
-              </ul>
-            </div>
+            <ul class="offer-benefits">
+              <li><b>Nosotros te lo dejamos listo:</b> Configuramos tu negocio, catálogo y reglas por ti. Cero enredos técnicos.</li>
+              <li><b>Entiende audios y fotos:</b> Escucha notas de voz largas y lee imágenes o comprobantes como un asesor real.</li>
+              <li><b>No pierdas tu número:</b> API oficial de Meta. El mismo WhatsApp Business, con una conexión segura.</li>
+              <li><b>Hasta 20.000 respuestas de IA al mes:</b> Atiende cientos de clientes al mismo tiempo en menos de 3 segundos.</li>
+              <li><b>Te avisa quién quiere comprar:</b> Detecta clientes listos para pagar y te alerta en tiempo real para que cierres.</li>
+              <li><b>Panel para hasta 5 asesores:</b> Todo tu equipo atendiendo desde la misma línea de WhatsApp de forma ordenada.</li>
+            </ul>
           </div>
         </article>
-      </div>
 
-      <article class="trial-card addon-card" id="llamadas">
-        <div class="trial-inner">
-          <div>
-            <p class="trial-eyebrow">Add-on · Cualquier plan</p>
-            <h3>Asesor de llamadas</h3>
-            <p class="trial-desc">
-              Call center por WhatsApp: la IA contesta llamadas, orienta al cliente y agenda.
-              Se suma al plan que elijas.
-            </p>
-            <p class="addon-price"><strong>+ {{ formatCop(voiceAddonCop) }}</strong> /mes</p>
+        <article class="sim-card">
+          <h2>Simulador de presupuesto</h2>
+          <p class="sim-sub">Mueve los valores para estimar tu inversión mensual. Aquí ves separado lo que pagas a Omitel y lo que pagas directamente a Meta.</p>
+
+          <label class="ads-toggle" for="adsSwitch">
+            <span class="ads-toggle-text">
+              <b>¿Tus clientes llegan de campañas (Meta Ads)?</b>
+              <small>Actívalo si haces pauta en Facebook o Instagram.</small>
+            </span>
+            <span class="switch">
+              <input
+                type="checkbox"
+                id="adsSwitch"
+                role="switch"
+                [checked]="ads"
+                (change)="setAds($any($event.target).checked)"
+              />
+              <span class="slider"></span>
+            </span>
+          </label>
+
+          <div class="sim-inputs">
+            <label>
+              Chats al día
+              <input type="number" [value]="chatsDay" min="0" (input)="setChatsDay($any($event.target).value)" />
+            </label>
+            <label>
+              Respuestas por chat
+              <input type="number" [value]="perChat" min="0" step="0.5" (input)="setPerChat($any($event.target).value)" />
+            </label>
+            <label>
+              Días al mes
+              <input type="number" [value]="days" min="1" max="31" (input)="setDays($any($event.target).value)" />
+            </label>
           </div>
-          <ul class="trial-list">
-            <li *ngFor="let item of voiceAddonFeatures">{{ item }}</li>
-          </ul>
-          <a class="trial-cta" [href]="voiceAddonHref" target="_blank" rel="noopener noreferrer">Quiero asesor de llamadas</a>
-        </div>
-      </article>
 
-      <article class="trial-card" *ngIf="!loggedIn">
-        <div class="trial-inner">
-          <div>
-            <p class="trial-eyebrow">Sin compromiso</p>
-            <h3>Prueba gratis 3 días</h3>
-            <p class="trial-desc">
-              Crea tu cuenta en Omitel, conecta WhatsApp y prueba el panel antes de pagar.
-            </p>
+          <div class="metrics">
+            <div><span>Chats al mes</span><b>{{ formatCount(chatsMes) }}</b></div>
+            <div><span>Respuestas del bot al mes</span><b>{{ formatCount(respuestasMes) }}</b></div>
+            <div><span>Respuestas gratis de Meta</span><b>1.000</b></div>
+            <div class="rate-row">
+              <span>Cada respuesta que envía el bot</span>
+              <b>{{ formatRate(metaServiceRate) }}</b>
+            </div>
+            <div class="rate-row">
+              <span>Plantilla de promoción</span>
+              <b>{{ formatRate(metaMarketingRateCop) }}</b>
+            </div>
           </div>
-          <ul class="trial-list">
-            <li *ngFor="let item of trialFeatures">{{ item }}</li>
-          </ul>
-          <a routerLink="/registro" class="trial-cta">Crear cuenta de prueba</a>
-        </div>
-      </article>
+          <p class="rate-note">
+            Meta cobra estos valores por cada mensaje entregado a un número de Colombia.
+            Los mensajes que te escribe el cliente no se cobran.
+            <span *ngIf="metaRateGoesUpSoon">Desde el 1 de enero de 2027, cada respuesta del bot pasa a {{ formatRate(metaServiceRateNext) }}.</span>
+          </p>
 
-      <div class="pricing-footer" *ngIf="!loggedIn">
-        <p>¿Ya tienes cuenta? <a routerLink="/login">Inicia sesión</a></p>
+          <div class="costs">
+            <div class="cost-row">
+              <div class="cost-label">
+                Pago a Omitel (Equivalente mensual)
+                <div class="cost-note">{{ omitelNote }}</div>
+              </div>
+              <div class="cost-value">{{ formatPlain(pagoOmitel) }}</div>
+            </div>
+            <div class="cost-row">
+              <div class="cost-label">
+                Pago directo a Meta (Estimado)
+                <div class="cost-note">{{ metaNote }}</div>
+              </div>
+              <div class="cost-value" [class.free]="ads">
+                <ng-container *ngIf="ads; else metaPaid">
+                  $0 <span class="badge-free">Gratis hasta 7 días</span>
+                </ng-container>
+                <ng-template #metaPaid>{{ formatPlain(pagoMeta) }}</ng-template>
+              </div>
+            </div>
+          </div>
+
+          <div class="magic" *ngIf="ads">✨ Al venir de tus anuncios, Meta no cobra esa conversación hasta por 7 días, si respondes en las primeras 24 horas. Solo pagas tu plan fijo de Omitel.</div>
+
+          <div class="total-box">
+            <div class="total-label">Presupuesto total estimado (Omitel + Meta)</div>
+            <div class="total-value">{{ formatPlain(pagoTotal) }}</div>
+            <div class="total-foot">Así controlas tu presupuesto completo desde el día uno, sin sorpresas.</div>
+          </div>
+        </article>
       </div>
     </div>
   </section>

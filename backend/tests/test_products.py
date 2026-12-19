@@ -43,7 +43,7 @@ def test_prompt_lists_availability():
     )
     assert f"ref={tenis.id.hex[:8]} | Tenis blancos | $180.000 | quedan 3 | tallas 36 a 40" in block
     assert "| Botas negras | $250.000 | AGOTADO" in block
-    assert "| Gorra | precio por confirmar | disponible" in block
+    assert "| Gorra | SIN PRECIO — no cotizar / no ofrecer | disponible" in block
     assert '"lines"' in block
     assert '"lines"' not in products_prompt_block([tenis], selling=False)
     assert products_prompt_block([], selling=True) == ""

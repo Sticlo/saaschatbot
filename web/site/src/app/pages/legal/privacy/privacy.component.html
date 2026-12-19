@@ -53,14 +53,15 @@
       <ul>
         <li><strong>Identificación y contacto:</strong> nombre, correo electrónico, nombre del negocio y, si
           inicias sesión con Google o GitHub, el identificador y nombre que ese proveedor nos comparte.</li>
-        <li><strong>WhatsApp vinculado:</strong> número del negocio y nombre del perfil, según la conexión que elija
-          el negocio (vinculación como dispositivo o API oficial de WhatsApp Business de Meta).</li>
+        <li><strong>WhatsApp del negocio:</strong> número y nombre del perfil. Las conexiones nuevas usan la API
+          oficial de WhatsApp Business de Meta. Las cuentas que ya estaban vinculadas como dispositivo conservan
+          esa conexión hasta pasar a la API oficial.</li>
         <li><strong>Configuración del negocio:</strong> la información que cargas para que el asistente responda
           (productos, precios, horarios, mensajes rápidos, preferencias).</li>
         <li><strong>Pagos:</strong> plan y periodo contratado, compras de recargas de respuestas, fechas, valor y
           referencia de la transacción. Los datos de tu tarjeta o cuenta bancaria los recibe y procesa directamente
-          Wompi; {{ legal.brand }} no los almacena. Si activas el cobro automático solo guardamos el identificador del
-          medio de pago que entrega Wompi, la franquicia y los últimos 4 dígitos, junto con la fecha y la IP de tu
+          Bold; {{ legal.brand }} no los almacena. Si activas el cobro automático solo guardamos el identificador del
+          medio de pago que entrega la pasarela, la franquicia y los últimos 4 dígitos, junto con la fecha y la IP de tu
           autorización.</li>
         <li><strong>Consumo del servicio:</strong> cantidad de respuestas de IA generadas para tu negocio, por tipo
           (texto, audio o imagen), fecha y saldo del cupo y de las recargas. Este registro no incluye el contenido de
@@ -121,11 +122,13 @@
 
       <h3 id="historial">Historial reciente al vincular tu WhatsApp</h3>
       <p>
-        Al vincular, WhatsApp le entrega a {{ legal.brand }} parte del historial reciente de tu cuenta, como lo hace
-        con cualquier dispositivo vinculado (por ejemplo, WhatsApp Web). Al vincularlo nos instruyes a usar ese
-        historial solo para mostrarte un diagnóstico de tu atención: cuántas personas te preguntaron por lo que
-        vendes, cuántas quedaron sin respuesta, cuántas te escribieron fuera de tu horario y cuánto tardas en
-        contestar. Para eso:
+        Este historial aplica solo si tu cuenta sigue vinculada como dispositivo. En la API oficial, WhatsApp no
+        entrega ese historial de la misma forma: {{ legal.brand }} recibe los mensajes desde que el número queda
+        conectado. Si sigues vinculado como dispositivo, WhatsApp le entrega a {{ legal.brand }} parte del
+        historial reciente de tu cuenta, como lo hace con cualquier dispositivo vinculado (por ejemplo, WhatsApp
+        Web). Al vincularlo nos instruyes a usar ese historial solo para mostrarte un diagnóstico de tu atención:
+        cuántas personas te preguntaron por lo que vendes, cuántas quedaron sin respuesta, cuántas te escribieron
+        fuera de tu horario y cuánto tardas en contestar. Para eso:
       </p>
       <ul>
         <li>Lo revisamos con reglas automáticas en nuestros servidores. No se lo enviamos a proveedores de
@@ -175,9 +178,9 @@
             <tr><td>DeepSeek</td><td>Generar las respuestas de texto del asistente de IA</td><td>República Popular China</td></tr>
             <tr><td>Google (Gemini)</td><td>Transcribir notas de voz y describir imágenes</td><td>Estados Unidos</td></tr>
             <tr><td>Resend</td><td>Enviar correos de acceso y avisos</td><td>Estados Unidos</td></tr>
-            <tr><td>Wompi (Bancolombia)</td><td>Procesar pagos</td><td>Colombia</td></tr>
+            <tr><td>Bold</td><td>Procesar pagos</td><td>Colombia</td></tr>
             <tr><td>Google / GitHub</td><td>Inicio de sesión, solo si lo eliges</td><td>Estados Unidos</td></tr>
-            <tr><td>WhatsApp (Meta)</td><td>Enviar y recibir los mensajes de tu negocio</td><td>Estados Unidos</td></tr>
+            <tr><td>WhatsApp (Meta)</td><td>Enviar y recibir los mensajes de tu negocio, y completar el registro oficial de WhatsApp Business</td><td>Estados Unidos</td></tr>
           </tbody>
         </table>
       </div>
@@ -241,7 +244,10 @@
         <li>Te respondemos para verificar tu identidad. Una vez verificada, borramos tus datos de nuestros
           sistemas en máximo 15 días hábiles, salvo los que debamos conservar por ley.</li>
         <li>El negocio también puede dejar de recibir tus mensajes desconectando su número desde el panel de
-          Omitel o desde WhatsApp Business en Dispositivos vinculados.</li>
+          Omitel. Si la cuenta sigue vinculada como dispositivo, también puede hacerlo desde WhatsApp Business en
+          Dispositivos vinculados.</li>
+        <li>La misma solicitud está explicada en
+          <a routerLink="/eliminacion-de-datos">Eliminación de datos</a>.</li>
       </ul>
     </section>
 

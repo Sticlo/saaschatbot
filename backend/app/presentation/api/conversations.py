@@ -9,7 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import TypeAdapter
-from sqlalchemy import case, func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.shared.core.deps import RequireAgent, RequireViewer
@@ -68,6 +68,99 @@ def _names_api_allowed(instance_name: str) -> bool:
         return bool(get_redis().set(f"conv:names_api:{instance_name}", "1", nx=True, ex=_NAMES_API_MIN_INTERVAL_SECONDS))
     except Exception:
         return True
+
+
+def _cached_names_lookup(instance_name: str):
+    """Índice de nombres de Evolution: se rearma como mucho cada 2 min por instancia.
+
+    El panel pide la lista seguido; sin esta caché cada llamada volvía a leer todos los
+    contactos y chats de Evolution aunque el cliente solo tuviera unos pocos nombres vacíos.
+    """
+    import json
+
+    from app.application.sync.contact_identity_service import (
+        ContactNamesLookup,
+        build_contact_names_lookup,
+    )
+
+    cache_key = f"conv:names_lookup:{instance_name}"
+    try:
+        from app.infrastructure.cache.redis_client import get_redis
+
+        raw = get_redis().get(cache_key)
+        if raw:
+            data = json.loads(raw)
+            return ContactNamesLookup(
+                jid_names=data.get("jid_names") or {},
+                phone_names=data.get("phone_names") or {},
+                lid_to_phone=data.get("lid_to_phone") or {},
+                phone_to_lid=data.get("phone_to_lid") or {},
+            )
+    except Exception:
+        pass
+
+    lookup = build_contact_names_lookup(
+        instance_name, use_api=_names_api_allowed(instance_name)
+    )
+    try:
+        from app.infrastructure.cache.redis_client import get_redis
+
+        get_redis().set(
+            cache_key,
+            json.dumps(
+                {
+                    "jid_names": lookup.jid_names,
+                    "phone_names": lookup.phone_names,
+                    "lid_to_phone": lookup.lid_to_phone,
+                    "phone_to_lid": lookup.phone_to_lid,
+                }
+            ),
+            ex=120,
+        )
+    except Exception:
+        pass
+    return lookup
+
+
+def _last_messages_by_conversation(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    archived: Optional[bool],
+) -> tuple[dict, dict]:
+    """Último mensaje de cada chat con un índice por conversación, sin ordenar todos los mensajes."""
+    archived_sql = ""
+    if archived is True:
+        archived_sql = "AND c.is_archived IS TRUE"
+    elif archived is False:
+        archived_sql = "AND c.is_archived IS FALSE"
+    rows = db.execute(
+        text(
+            f"""
+            SELECT c.id, lm.created_at, left(lm.body, 80)
+            FROM conversations c
+            JOIN LATERAL (
+                SELECT created_at, body
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                ORDER BY m.created_at DESC
+                LIMIT 1
+            ) lm ON TRUE
+            WHERE c.tenant_id = CAST(:tenant_id AS uuid)
+              AND c.whatsapp_connection_id = CAST(:connection_id AS uuid)
+              {archived_sql}
+            """
+        ),
+        {"tenant_id": str(tenant_id), "connection_id": str(connection_id)},
+    ).all()
+    mx_map: dict = {}
+    preview_map: dict = {}
+    for cid, created_at, body in rows:
+        mx_map[cid] = created_at
+        if body:
+            preview_map[cid] = str(body)[:80]
+    return mx_map, preview_map
 
 
 def _pause_ai_before_human_send(db: Session, tenant_id: uuid.UUID, conversation: Conversation, *, reason: str) -> None:
@@ -256,27 +349,12 @@ def list_conversations(
             except Exception:
                 pass
 
-    last_msg_subq = (
-        db.query(
-            Message.conversation_id.label("cid"),
-            func.max(Message.created_at).label("last_msg_at"),
-        )
-        .filter(Message.tenant_id == current.tenant_id)
-        .group_by(Message.conversation_id)
-        .subquery()
-    )
-
-    rows = (
-        query.outerjoin(last_msg_subq, Conversation.id == last_msg_subq.c.cid)
-        .order_by(
-            case((last_msg_subq.c.last_msg_at.is_(None), 1), else_=0),
-            func.coalesce(last_msg_subq.c.last_msg_at, Conversation.last_message_at)
-            .desc()
-            .nullslast(),
-            Conversation.created_at.desc(),
-        )
-        .all()
-    )
+    # last_message_at ya se mantiene al guardar cada mensaje: no hace falta recalcular
+    # el máximo de todos los mensajes del negocio en cada refresco del panel.
+    rows = query.order_by(
+        Conversation.last_message_at.desc().nullslast(),
+        Conversation.created_at.desc(),
+    ).all()
     owner_jid = session.bound_owner_jid or ""
     owner_phone = normalize_phone(session.phone_number or "")
     from app.application.whatsapp.whatsapp_status import build_owner_display_names
@@ -295,18 +373,12 @@ def list_conversations(
     mx_map: dict = {}
     preview_map: dict = {}
     if visible:
-        conv_ids = [r.id for r in visible]
-        last_rows = (
-            db.query(Message.conversation_id, Message.created_at, func.left(Message.body, 80))
-            .filter(Message.tenant_id == current.tenant_id, Message.conversation_id.in_(conv_ids))
-            .distinct(Message.conversation_id)
-            .order_by(Message.conversation_id, Message.created_at.desc())
-            .all()
+        mx_map, preview_map = _last_messages_by_conversation(
+            db,
+            tenant_id=current.tenant_id,
+            connection_id=session.active_connection_id,
+            archived=archived,
         )
-        for cid, created_at, body in last_rows:
-            mx_map[cid] = created_at
-            if body:
-                preview_map[cid] = str(body)[:80]
 
         # Ocultar fantasmas @lid sin mensajes (chats.set vacíos).
         visible = [
@@ -333,7 +405,6 @@ def list_conversations(
     ):
         from app.application.sync.contact_identity_service import (
             apply_names_lookup_to_conversations,
-            build_contact_names_lookup,
         )
         from app.application.sync.contact_name_cache_service import (
             apply_cached_names_to_conversations,
@@ -350,9 +421,7 @@ def list_conversations(
             )
             if cache_fixed:
                 db.commit()
-            names_lookup = build_contact_names_lookup(
-                session.instance_name, use_api=_names_api_allowed(session.instance_name)
-            )
+            names_lookup = _cached_names_lookup(session.instance_name)
             names_fixed = apply_names_lookup_to_conversations(
                 placeholders,
                 names_lookup,
@@ -362,6 +431,15 @@ def list_conversations(
                 db.commit()
         except Exception:
             names_lookup = None
+
+    # Si last_message_at quedó atrás de un mensaje, el orden sigue siendo el del último mensaje real.
+    visible.sort(
+        key=lambda row: (
+            mx_map.get(row.id) or row.last_message_at or row.created_at,
+            row.created_at,
+        ),
+        reverse=True,
+    )
 
     responses = []
     lid_to_phone = _load_lid_phone_map(db, current.tenant_id, session)
@@ -386,6 +464,8 @@ def list_conversations(
                 users_by_id=users_by_id,
             )
         )
+    # La conexión vuelve al pool antes de armar el JSON de miles de chats.
+    db.close()
     return Response(
         content=_CONVERSATION_LIST_ADAPTER.dump_json(responses),
         media_type="application/json",

@@ -813,7 +813,12 @@ def maybe_schedule_ai_for_conversation(
     elif not is_respondable_text(text_for_ai(latest_in)) and not can_transcribe(latest_in):
         return False
 
-    if not classify_mode and _already_answered(db, conversation_id, latest_in):
+    if not classify_mode and _already_answered(
+        db,
+        conversation_id,
+        latest_in,
+        ignore_message_id=_holding_message_id(latest_in.id),
+    ):
         return False
 
     # El panel abierto refresca cada pocos segundos: sin esto, un envío que falla siempre
@@ -1767,6 +1772,16 @@ def _deliver_reply(
         return False
     if _owner_took_over(db, tenant=tenant, conversation=conversation):
         log.info("IA no envía: el dueño respondió mientras redactaba conv=%s", conversation.id)
+        return False
+    # El celular ya no pasa el chat a manual, pero si el dueño ya contestó este mensaje
+    # la IA no manda otra respuesta encima. El «dame un momentico» no cuenta como respuesta.
+    if _already_answered(
+        db,
+        conversation.id,
+        message,
+        ignore_message_id=_holding_message_id(message.id),
+    ):
+        log.info("IA no envía: ya le contestaron mientras redactaba conv=%s", conversation.id)
         return False
 
     appointment = None

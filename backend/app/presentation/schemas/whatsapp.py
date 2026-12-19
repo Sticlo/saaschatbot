@@ -27,12 +27,14 @@ class WhatsAppEmbeddedSignupCompleteRequest(BaseModel):
     """Resultado de Embedded Signup (FB.login code + datos de la sesión)."""
 
     code: str = Field(min_length=8, max_length=2048)
-    phone_number_id: str = Field(min_length=5, max_length=64)
+    phone_number_id: Optional[str] = Field(default=None, max_length=64)
     waba_id: str = Field(min_length=5, max_length=64)
+    coexistence: bool = False
 
 
 class WhatsAppEmbeddedSignupConfigResponse(BaseModel):
     enabled: bool
+    allowed: bool = False
     app_id: Optional[str] = None
     config_id: Optional[str] = None
     graph_api_version: str = "v21.0"
@@ -48,6 +50,7 @@ class WhatsAppConnectResponse(BaseModel):
     phone_number: Optional[str] = None
     pairing_code: Optional[str] = None
     meta_phone_number_id: Optional[str] = None
+    official_migration: bool = False
 
 
 class WhatsAppStatusResponse(BaseModel):
@@ -65,6 +68,8 @@ class WhatsAppStatusResponse(BaseModel):
     last_disconnected_at: Optional[datetime] = None
     chatwoot_inbox_url: Optional[str] = None
     meta_phone_number_id: Optional[str] = None
+    official_migration: bool = False
+    legacy_qr_allowed: bool = False
 
 
 class SendMessageRequest(BaseModel):
@@ -102,6 +107,10 @@ class ConversationResponse(BaseModel):
     assigned_user_id: Optional[uuid.UUID] = None
     assignee_name: str = ""
     assignee_color: Optional[str] = None
+    from_ad: bool = False
+    ad_headline: Optional[str] = None
+    ad_body: Optional[str] = None
+    ad_source_id: Optional[str] = None
 
 
 class ConversationAssigneeUpdate(BaseModel):
@@ -145,6 +154,10 @@ def serialize_conversation(
             "assigned_user_id": assigned_id,
             "assignee_name": assignee_name or "",
             "assignee_color": assignee_color,
+            "from_ad": bool(getattr(conversation, "ad_referred_at", None) or getattr(conversation, "ad_source_id", None)),
+            "ad_headline": getattr(conversation, "ad_headline", None),
+            "ad_body": getattr(conversation, "ad_body", None),
+            "ad_source_id": getattr(conversation, "ad_source_id", None),
         }
     )
     return response.model_dump(mode="json")

@@ -1,0 +1,44 @@
+<app-shell>
+  <article class="container legal">
+    <header class="legal-header">
+      <h1>Eliminación de datos</h1>
+      <p>Versión {{ legal.version }} · Última actualización: {{ legal.updatedLabel }}</p>
+    </header>
+
+    <section>
+      <h2>Si escribiste al WhatsApp de un negocio que usa {{ legal.brand }}</h2>
+      <p>
+        {{ legal.brand }} guarda el chat para que ese negocio pueda atenderte. El negocio es el responsable de
+        esos datos y {{ legal.brand }} los trata por cuenta suya. Para pedir que borremos tus datos:
+      </p>
+      <ol>
+        <li>
+          Escribe a <a [href]="'mailto:' + legal.privacyEmail">{{ legal.privacyEmail }}</a> con el asunto
+          «Eliminar mis datos» y el número de WhatsApp que usaste.
+        </li>
+        <li>
+          Te respondemos para verificar tu identidad. Una vez verificada, borramos tus datos de nuestros sistemas
+          en máximo 15 días hábiles, salvo los que debamos conservar por ley.
+        </li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>Si tienes una cuenta en {{ legal.brand }}</h2>
+      <p>
+        Para cerrar la cuenta y borrar los datos del negocio, escribe a
+        <a [href]="'mailto:' + legal.supportEmail">{{ legal.supportEmail }}</a>. Después de la cancelación,
+        borramos o anonimizamos las conversaciones y la configuración en máximo {{ legal.deletionDays }} días.
+        La información de pagos y facturación se conserva el tiempo que exige la ley.
+      </p>
+    </section>
+
+    <section>
+      <h2>Más detalle</h2>
+      <p>
+        Los plazos, tus derechos y cómo presentar un reclamo están en la
+        <a routerLink="/privacidad" fragment="eliminacion-datos">Política de Tratamiento de Datos</a>.
+      </p>
+    </section>
+  </article>
+</app-shell>

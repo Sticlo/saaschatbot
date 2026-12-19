@@ -8,5 +8,6 @@
   <url><loc>https://www.omitel.net/seguridad</loc><priority>0.5</priority></url>
   <url><loc>https://www.omitel.net/terminos</loc><priority>0.3</priority></url>
   <url><loc>https://www.omitel.net/privacidad</loc><priority>0.3</priority></url>
+  <url><loc>https://www.omitel.net/eliminacion-de-datos</loc><priority>0.3</priority></url>
   <url><loc>https://www.omitel.net/cookies</loc><priority>0.3</priority></url>
 </urlset>

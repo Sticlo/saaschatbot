@@ -113,8 +113,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     {
       step: '01',
       title: 'Conecta',
-      line: 'Escanea un QR. Tu WhatsApp queda en el panel en minutos.',
-      detail: 'Sin apps extra ni migrar chats. Tu número sigue en tu celular.',
+      line: 'Conectas WhatsApp Business con el registro oficial de Meta.',
+      detail: 'Proveedor tecnológico: el mismo número queda en tu celular y en Omitel.',
     },
     {
       step: '02',
@@ -133,7 +133,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   readonly stats: Stat[] = [
     { value: '24/7', label: 'IA respondiendo mientras duermes' },
     { value: 'Segundos', label: 'Lo que tarda la IA en contestar' },
-    { value: '1 panel', label: 'Todos tus chats en un solo lugar' },
+    { value: 'Tu número', label: 'Sigue siendo el de tu negocio' },
     { value: '3 días', label: 'Prueba gratis, sin tarjeta' },
   ];
 
@@ -194,12 +194,16 @@ export class HomeComponent implements OnInit, OnDestroy {
 
   readonly faqs: FaqItem[] = [
     {
+      q: '¿Omitel es proveedor tecnológico de Meta?',
+      a: 'Sí. Omitel conecta los números nuevos como proveedor tecnológico, por la API oficial de WhatsApp. Tú aceptas los términos de WhatsApp Business en el registro de Meta. Omitel no está afiliado a WhatsApp ni a Meta: el número y la cuenta siguen siendo tuyos.',
+    },
+    {
       q: '¿Necesito cambiar de número de WhatsApp?',
-      a: 'No. Conectas el mismo número que ya usas escaneando un QR. Tus chats siguen en el celular.',
+      a: 'No. Conectas el mismo número de WhatsApp Business. En el registro de Meta aceptas los términos de WhatsApp Business, y el celular sigue funcionando.',
     },
     {
       q: '¿Me pueden bloquear el número de WhatsApp?',
-      a: 'Ninguna herramienta conectada a WhatsApp puede prometer riesgo cero, y desconfía de quien lo haga. Omitel está hecho para lo que WhatsApp permite: responder a los clientes que te escriben. No envía mensajes masivos ni escribe a desconocidos, y la IA espera unos segundos antes de contestar, como una persona. Los bloqueos casi siempre vienen del spam, así que usado para atender clientes el riesgo es bajo. Si necesitas envíos masivos o la API oficial de WhatsApp, te armamos una versión a medida: escríbenos.',
+      a: '«0 bloqueos» no es una promesa ciega. Omitel conecta por la API oficial y solo responde a quien te escribe. WhatsApp puede limitar un número si hay spam, reportes o un uso que Meta no permite. Si eso pasa, el panel te avisa y te acompañamos. Los mensajes de WhatsApp, cuando Meta los cobre, los factura Meta. Omitel cobra solo el software.',
     },
     {
       q: '¿La IA responde sola a todos?',
@@ -207,7 +211,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       q: '¿Funciona si ya tengo muchos chats?',
-      a: 'Sí. Omitel sincroniza conversaciones nuevas. Los chats antiguos no se importan automáticamente al conectar.',
+      a: 'Sí. Desde la conexión, Omitel atiende los chats nuevos que lleguen a ese número. El historial anterior no se importa solo al conectar por la API oficial.',
     },
     {
       q: '¿Qué pasa después de los 3 días gratis?',

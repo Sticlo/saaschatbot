@@ -21,7 +21,7 @@ export class SecurityComponent {
   readonly user$ = this.session.user$;
   readonly legal = LEGAL;
   readonly officialApiHref = whatsappUrl(
-    'Hola, me interesa Omitel con la API oficial de WhatsApp para mi empresa.',
+    'Hola, quiero conectar mi WhatsApp Business a Omitel con la API oficial de Meta.',
   );
 
   get panelUrl(): string {

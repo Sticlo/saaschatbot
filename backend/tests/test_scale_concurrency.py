@@ -359,9 +359,12 @@ def test_ai_workers_answer_in_parallel_and_a_busy_business_does_not_block_others
     from app.infrastructure.cache.redis_client import get_redis
     from app.infrastructure.persistence.database import SessionLocal
 
+    monkeypatch.setattr(queue, "recover_pending_ai_replies", lambda: None)
     queue.stop_ai_worker()
-    for thread in list(queue._worker_threads):
-        thread.join(timeout=3)
+    stop_deadline = time.monotonic() + 8
+    while queue.ai_worker_is_alive() and time.monotonic() < stop_deadline:
+        time.sleep(0.05)
+    assert not queue.ai_worker_is_alive(), "el worker anterior tiene que apagarse antes de esta prueba"
 
     test_queue = f"test:ai:{uuid.uuid4().hex}"
     monkeypatch.setattr(queue, "AI_REPLY_QUEUE", test_queue)

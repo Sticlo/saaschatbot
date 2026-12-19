@@ -14,6 +14,7 @@ class BillingConfigResponse(BaseModel):
     sync_enabled: bool = False
     auto_renew_enabled: bool = False
     api_base: Optional[str] = None
+    provider: str = "wompi"
 
 
 class CheckoutCreateRequest(BaseModel):
@@ -31,6 +32,9 @@ class CheckoutCreateResponse(BaseModel):
     plan_name: str
     customer_email: str
     customer_name: str
+    provider: str = "wompi"
+    amount_cop: Optional[int] = None
+    description: Optional[str] = None
 
 
 class CheckoutStatusResponse(BaseModel):
@@ -44,7 +48,7 @@ class CheckoutStatusResponse(BaseModel):
 
 
 class CheckoutSyncRequest(BaseModel):
-    transaction_id: str = Field(min_length=4, max_length=64)
+    transaction_id: str = Field(default="", max_length=64)
 
 
 class WompiTermsResponse(BaseModel):
@@ -127,6 +131,8 @@ class PaymentOrderCreateResponse(BaseModel):
     redirect_url: str
     customer_email: str
     customer_name: str
+    provider: str = "wompi"
+    description: Optional[str] = None
 
 
 class PaymentOrderStatusResponse(BaseModel):

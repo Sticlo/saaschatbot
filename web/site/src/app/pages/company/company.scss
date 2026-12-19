@@ -46,6 +46,34 @@
   }
 }
 
+.proof-band {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.proof-band article {
+  padding: 1.25rem 1.3rem 1.35rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.proof-band strong {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-family: var(--font-geist);
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}
+
+.proof-band p {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 .block-head {
   max-width: 40rem;
   margin-bottom: 1.75rem;
@@ -380,7 +408,8 @@
   .story,
   .card-grid,
   .card-grid.three,
-  .official-api {
+  .official-api,
+  .proof-band {
     grid-template-columns: 1fr;
   }
 

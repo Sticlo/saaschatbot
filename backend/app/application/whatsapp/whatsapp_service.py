@@ -1115,9 +1115,16 @@ def refresh_session_status(
 
 
 def release_whatsapp_link(tenant: Tenant, session: WhatsAppSession) -> None:
-    """Corta el transporte sin borrar la identidad lógica, chats ni asignaciones del panel."""
+    """Corta el transporte sin borrar chats ni asignaciones del panel.
+
+    Se suelta el dueño y el teléfono para que un «open» viejo de Evolution no vuelva a
+    conectar solo. La identidad de la conexión se conserva: al volver el mismo número,
+    los chats del panel siguen ahí.
+    """
     from app.application.whatsapp.meta_cloud_service import is_meta_session
 
+    session.bound_owner_jid = None
+    session.phone_number = None
     session.qr_base64 = None
     session.status = WhatsAppStatus.DISCONNECTED.value
     session.last_disconnected_at = datetime.now(timezone.utc)

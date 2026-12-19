@@ -67,6 +67,14 @@ class Conversation(Base):
     last_message_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Último anuncio de clic a WhatsApp que abrió este chat. El click id no sale al panel.
+    ad_source_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
+    ad_source_type: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    ad_headline: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    ad_body: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    ad_source_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    ad_ctwa_clid: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    ad_referred_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

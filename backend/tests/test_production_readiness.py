@@ -177,3 +177,7 @@ def test_panel_page_knows_where_the_public_site_lives(client, monkeypatch):
     assert response.status_code == 200
     assert 'name="omitel-site-url" content="https://www.omitel.net"' in response.text
     assert "</head>" in response.text
+    csp = response.headers.get("content-security-policy", "")
+    assert "https://connect.facebook.net" in csp
+    assert "https://www.facebook.com" in csp
+    assert response.headers.get("cross-origin-opener-policy") == "same-origin-allow-popups"

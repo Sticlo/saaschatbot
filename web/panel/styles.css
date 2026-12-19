@@ -689,6 +689,12 @@ textarea { resize: vertical; min-height: 44px; }
   flex: 1;
 }
 
+.conversation-item.list-more {
+  cursor: default;
+  text-align: center;
+  color: var(--muted, #6b7280);
+  font-size: 0.85rem;
+}
 .conversation-item {
   padding: 0.85rem 1rem;
   border-bottom: 1px solid var(--border);
@@ -2417,6 +2423,24 @@ a.btn#confirm-link { display: inline-flex; align-items: center; justify-content:
   margin-right: 0.25rem;
 }
 .interest-tag.interested { background: var(--interest-interested-bg); color: var(--accent); }
+.ad-tag {
+  font-size: 0.65rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  margin-right: 0.25rem;
+  background: rgba(255, 107, 0, 0.12);
+  color: #c44f00;
+}
+.ads-summary,
+.chat-ad-origin {
+  margin: 0.45rem 0.85rem 0.2rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--muted, #6b625c);
+}
+.chat-ad-origin {
+  margin: 0.2rem 0 0;
+}
 .interest-tag.not { background: var(--interest-not-bg); color: var(--danger); }
 .personal-tag {
   font-size: 0.65rem;
@@ -5073,7 +5097,7 @@ body.tour-on .ai-ready-banner { display: none; }
 .conv-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-item.has-unread .conv-preview { color: var(--text); }
 .conversation-item .meta .unread { margin-left: auto; flex: none; }
-.conversation-item .meta :is(.interest-tag, .personal-tag, .mode-tag, .ai-tag) { flex: none; }
+.conversation-item .meta :is(.interest-tag, .ad-tag, .personal-tag, .mode-tag, .ai-tag) { flex: none; }
 
 .chat-avatar { width: 40px; height: 40px; font-size: 0.9rem; }
 .chat-header { align-items: center; }
@@ -5701,6 +5725,7 @@ body.lightbox-open { overflow: hidden; }
 .setup-step #wa-setup-title,
 .setup-step #wa-setup-text { display: none; }
 .setup-step #wa-setup-btn { width: 100%; min-height: 44px; }
+#wa-migrate-official-btn { width: 100%; min-height: 44px; margin-top: 0.65rem; }
 .setup-step .wa-setup-alt { margin: 0.6rem 0 0; font-size: 0.82rem; text-align: left; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 

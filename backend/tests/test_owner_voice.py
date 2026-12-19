@@ -63,11 +63,12 @@ def test_ai_steps_aside_in_a_chat_the_owner_is_carrying(_sleep, mock_generate, m
         msg.created_at = _now()
         _add(db, conv, direction="out", source="agent", body="jajaja mire este", at=_now() - timedelta(minutes=3))
         db.commit()
+        mock_generate.return_value = AiGeneratedReply(message="Esos también los tenemos 😊")
         assert _run(db, tenant, conv, msg) is True
 
-    mock_generate.assert_not_called()
-    mock_send.assert_not_called()
-    assert conv.ai_active is False and conv.mode == "manual"
+    mock_generate.assert_called_once()
+    mock_send.assert_called_once()
+    assert conv.ai_active is True and conv.mode == "auto"
 
 
 @requires_db
@@ -272,4 +273,4 @@ def test_owner_answers_while_ai_is_drafting(_sleep, mock_generate, mock_send):
 
     mock_generate.assert_called_once()
     mock_send.assert_not_called()
-    assert conv.ai_active is False and conv.mode == "manual"
+    assert conv.ai_active is True and conv.mode == "auto"

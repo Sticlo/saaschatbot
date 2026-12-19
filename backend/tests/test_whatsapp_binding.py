@@ -144,8 +144,10 @@ def test_drop_and_reconnect_keeps_chats(monkeypatch):
         handle_connection_update(
             db, tenant=tenant, session=session, data={"state": "open", "wuid": "573009998877@s.whatsapp.net"}
         )
-        assert session.active_connection_id != connection_id
-        assert _chat_count(db, tenant) == 0
+        # Otro celular no reemplaza el número bloqueado ni borra los chats del panel.
+        assert session.active_connection_id == connection_id
+        assert _chat_count(db, tenant) == 1
+        assert tenant.whatsapp_status == "disconnected"
         db.rollback()
 
 
@@ -170,10 +172,11 @@ def test_unlinking_does_not_come_back_from_a_stale_open_session(monkeypatch):
         db.flush()
         assert whatsapp_link_released(session) is True
         assert tenant.whatsapp_status == "disconnected"
+        assert session.active_connection_id == connection_id
 
         handle_connection_update(db, tenant=tenant, session=session, data={"state": "open", "wuid": OWNER})
         assert tenant.whatsapp_status == "disconnected"
-        assert session.active_connection_id is None
+        assert session.active_connection_id == connection_id
         assert _chat_count(db, tenant) == 1
 
         monkeypatch.setattr(
@@ -193,8 +196,8 @@ def test_unlinking_does_not_come_back_from_a_stale_open_session(monkeypatch):
         tenant.whatsapp_status = "connecting"
         handle_connection_update(db, tenant=tenant, session=session, data={"state": "open", "wuid": OWNER})
         assert tenant.whatsapp_status == "connected"
-        assert session.active_connection_id is not None
-        assert session.active_connection_id != connection_id
+        assert session.active_connection_id == connection_id
+        assert _chat_count(db, tenant) == 1
         db.rollback()
 
 

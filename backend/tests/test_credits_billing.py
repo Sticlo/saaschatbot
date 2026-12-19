@@ -263,6 +263,8 @@ def test_zero_credits_blocks_gemini_and_deepseek_and_marks_manual(monkeypatch):
 @requires_db
 def test_wompi_webhook_topup_and_subscription_cycles(client, monkeypatch):
     """Webhook `/api/webhooks/wompi`: valida SHA256, acredita recarga, reactiva IA y procesa ciclos."""
+    monkeypatch.setattr(settings, "bold_identity_key", "identity-test")
+    monkeypatch.setattr(settings, "bold_secret_key", "secret-test")
     monkeypatch.setattr(settings, "wompi_public_key", "pub_test_credits")
     monkeypatch.setattr(settings, "wompi_private_key", "")
     monkeypatch.setattr(settings, "wompi_integrity_secret", "int_secret_credits")
@@ -323,13 +325,13 @@ def test_wompi_webhook_topup_and_subscription_cycles(client, monkeypatch):
     assert len(summary["packages"]) == 3
     assert any(tx["type"] == "topup_purchase" and tx["amount"] == 10_000 for tx in summary["transactions"])
 
-    # 6. Suscripción anual ($2.400.000 COP) -> 365 días, reinicia plan_credits a 20.000 sin tocar topup_credits
+    # 6. Suscripción anual ($2.000.000 COP) -> 365 días, reinicia plan_credits a 20.000 sin tocar topup_credits
     sub_ord = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "subscription_annual"}).json()
-    assert sub_ord["amount_cop"] == 2_400_000
+    assert sub_ord["amount_cop"] == 2_000_000
     sub_evt, sub_cs = _signed_wompi_event(
         tx_id="tx-annual-1",
         reference=sub_ord["reference"],
-        amount_in_cents=240_000_000,
+        amount_in_cents=200_000_000,
     )
     assert client.post("/api/webhooks/wompi", json=sub_evt, headers={"X-Event-Checksum": sub_cs}).status_code == 200
 

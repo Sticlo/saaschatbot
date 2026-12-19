@@ -2,13 +2,28 @@
   <section class="company-zone">
     <div class="company-page">
       <header class="company-hero">
-        <p class="eyebrow">Seguridad</p>
-        <h1>Tus chats y tus pagos, en buenas manos.</h1>
+        <p class="eyebrow">API oficial · Proveedor tecnológico</p>
+        <h1>No pierdas tu número de WhatsApp.</h1>
         <p class="lead">
-          Le confías a Omitel las conversaciones con tus clientes. Aquí te contamos, sin letra pequeña, cómo las
-          cuidamos.
+          Omitel conecta tu WhatsApp Business por la API oficial de Meta. El número sigue siendo tuyo,
+          y la atención queda en el camino seguro.
         </p>
       </header>
+
+      <section class="proof-band" aria-label="Lo esencial de la conexión">
+        <article>
+          <strong>El número se queda contigo</strong>
+          <p>Tus clientes te siguen escribiendo a la línea de siempre. La IA atiende y tú no cambias de WhatsApp.</p>
+        </article>
+        <article>
+          <strong>«0 bloqueos»</strong>
+          <p>La API oficial es la vía segura. Si hay spam o reportes, WhatsApp puede limitar: por eso no enviamos masivos.</p>
+        </article>
+        <article>
+          <strong>Si algo pasa, te avisamos</strong>
+          <p>Si Meta limita el número, el panel te lo dice. No te dejamos solo con el problema.</p>
+        </article>
+      </section>
 
       <section aria-labelledby="pillars-title">
         <div class="block-head">
@@ -19,12 +34,12 @@
             <span class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></svg>
             </span>
-            <h3>Pagos con Wompi</h3>
+            <h3>Pagos con Bold</h3>
             <p>
-              Los pagos los procesa Wompi, la pasarela del Grupo Bancolombia. Los datos de tu tarjeta viajan
-              cifrados directo a Wompi: Omitel nunca los ve ni los guarda.
+              Los pagos los procesa Bold. Los datos de tu tarjeta viajan cifrados directo a Bold:
+              Omitel nunca los ve ni los guarda.
             </p>
-            <p>Cancelas el cobro automático cuando quieras desde Mi plan.</p>
+            <p>El cobro se confirma en Bold y tu plan se activa cuando el pago queda aprobado.</p>
           </article>
 
           <article class="info-card">
@@ -33,8 +48,8 @@
             </span>
             <h3>Tu WhatsApp sigue siendo tuyo</h3>
             <p>
-              Conectas tu número escaneando un código QR, igual que WhatsApp Web. Tus chats siguen en tu celular y
-              puedes desconectar Omitel cuando quieras desde «Dispositivos vinculados».
+              Las conexiones nuevas se hacen con la API oficial de WhatsApp Business de Meta. El número sigue
+              en tu celular y puedes desconectar Omitel cuando quieras desde el panel.
             </p>
           </article>
 
@@ -88,11 +103,11 @@
 
       <section id="bloqueos" aria-labelledby="ban-title">
         <div class="block-head">
-          <h2 id="ban-title">¿Me pueden bloquear el número?</h2>
+          <h2 id="ban-title">«0 bloqueos», con letra clara</h2>
           <p>
-            Te respondemos con la verdad: ninguna herramienta conectada a WhatsApp puede prometer riesgo cero, y
-            desconfía de quien lo haga. Lo que sí podemos decirte es que los bloqueos casi siempre vienen del spam, y
-            Omitel está hecho para lo contrario: atender a los clientes que te escriben.
+            Las comillas no son un adorno. Ninguna empresa seria puede garantizar que WhatsApp nunca limite un
+            número. Lo que sí hacemos es conectar por la API oficial y responder solo a quien te escribió. Si hay
+            una restricción, te avisamos y te ayudamos a cuidar la cuenta.
           </p>
         </div>
         <div class="card-grid">
@@ -111,7 +126,8 @@
             <ul class="check-list">
               <li>Usa un número con historial, no uno recién creado.</li>
               <li>No hagas envíos masivos desde ese número con ninguna herramienta.</li>
-              <li>Abre WhatsApp en tu celular de vez en cuando para mantener la sesión activa.</li>
+              <li>En la API oficial, mantén al día la cuenta de WhatsApp Business y los datos de pago que Meta te pida.</li>
+              <li>Mantén WhatsApp Business abierto en tu celular y con la cuenta al día.</li>
               <li>Responde rápido y con buen trato: si muchos te bloquean o reportan, WhatsApp lo penaliza.</li>
             </ul>
           </article>
@@ -119,12 +135,13 @@
 
         <div class="official-api">
           <div>
-            <p class="eyebrow">Empresas · A medida</p>
-            <h3>¿Buscas más seguridad o envíos masivos?</h3>
+            <p class="eyebrow">WhatsApp Business · Meta</p>
+            <h3>La forma segura de cuidar tu número</h3>
             <p>
-              Armamos una versión de Omitel con la <strong>API oficial de WhatsApp de Meta</strong>: la conexión más
-              segura para tu número y envíos masivos con plantillas aprobadas a los clientes que aceptaron recibir tus
-              mensajes. El precio depende de tu operación.
+              Omitel conecta los números nuevos por la <strong>API oficial de WhatsApp de Meta</strong>. Tú aceptas
+              los términos de WhatsApp Business en el registro de Meta. Meta factura a tu negocio los mensajes que
+              correspondan. Omitel cobra solo el software. Si Meta restringe una cuenta o prohíbe el uso, podemos
+              suspender esa conexión.
             </p>
           </div>
           <a class="btn btn-primary" [href]="officialApiHref" target="_blank" rel="noopener noreferrer">
@@ -149,7 +166,7 @@
       </section>
 
       <section class="company-cta">
-        <h2>Prueba Omitel con tranquilidad</h2>
+        <h2>Prueba sin arriesgar tu número</h2>
         <p>3 días gratis, sin tarjeta. Desconectas tu WhatsApp cuando quieras.</p>
         <div class="cta-actions">
           @if (user$ | async) {

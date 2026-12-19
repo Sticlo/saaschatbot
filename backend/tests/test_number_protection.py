@@ -71,7 +71,9 @@ def test_ai_reads_first_and_sends_long_replies_in_parts(chat):  # noqa: F811
         assert len(texts) == 2 and all(len(t) <= 1000 for t in texts)
         assert all(c.kwargs["typing_ms"] > 0 for c in send.call_args_list)
         assert last.body == texts[-1]
-        read.assert_called_once_with(session.instance_name, "573001234567@s.whatsapp.net", ["ORIG-CORTE"])
+        read.assert_called_once_with(
+            session.instance_name, "573001234567@s.whatsapp.net", ["ORIG-CORTE"], session=session
+        )
 
         with patch(SEND, side_effect=_sent) as send, patch(READ) as read:
             send_text_message(db, text="¿Para qué fecha sería?", source="bot", **kw)

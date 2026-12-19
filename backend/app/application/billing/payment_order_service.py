@@ -18,6 +18,14 @@ from app.application.billing.credit_service import (
 from app.application.billing.plan_service import ensure_default_plan
 from app.application.billing.subscription_service import activate_paid_subscription, get_tenant_subscription
 from app.application.billing.tenant_service import log_audit
+from app.application.billing.bold_service import (
+    bold_enabled,
+    bold_integrity_signature,
+    bold_return_url,
+    bold_status_to_checkout,
+    bold_voucher_matches,
+    fetch_bold_voucher,
+)
 from app.application.billing.wompi_service import (
     WompiError,
     build_integrity_signature,
@@ -60,7 +68,7 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value,
         label="Plan Mensual (20.000 respuestas/mes)",
-        amount_cop=250_000,
+        amount_cop=200_000,
         credits_to_add=MONTHLY_PLAN_CREDITS,
         is_subscription=True,
         billing_cycle=BillingCycle.MONTHLY.value,
@@ -69,7 +77,7 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value,
         label="Plan Trimestral · -10% (20.000 respuestas/mes)",
-        amount_cop=675_000,
+        amount_cop=540_000,
         credits_to_add=MONTHLY_PLAN_CREDITS,
         is_subscription=True,
         billing_cycle=BillingCycle.QUARTERLY.value,
@@ -79,7 +87,7 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value,
         label="Plan Anual · 2 meses gratis (20.000 respuestas/mes)",
-        amount_cop=2_400_000,
+        amount_cop=2_000_000,
         credits_to_add=MONTHLY_PLAN_CREDITS,
         is_subscription=True,
         billing_cycle=BillingCycle.ANNUAL.value,
@@ -139,22 +147,25 @@ def create_payment_order(
     user: User,
     concept: str,
 ) -> dict[str, Any]:
-    if not wompi_enabled():
-        raise PaymentOrderError("Pagos con Wompi aún no están configurados en el servidor.")
+    if not bold_enabled():
+        raise PaymentOrderError("Pagos aún no están configurados en el servidor.")
 
     spec = ORDER_CATALOG.get((concept or "").strip().lower())
     if spec is None:
         raise PaymentOrderError("Concepto de pago inválido.")
 
-    amount_in_cents = cop_to_wompi_cents(spec.amount_cop)
+    from app.application.billing.bold_service import charge_amount_cop
+
+    amount_cop = charge_amount_cop(user.email, spec.amount_cop)
+    amount_in_cents = cop_to_wompi_cents(amount_cop)
     reference = new_order_reference(tenant.id)
-    integrity_signature = build_integrity_signature(reference, amount_in_cents)
+    integrity_signature = bold_integrity_signature(reference, amount_cop)
 
     order = PaymentOrder(
         tenant_id=tenant.id,
         reference=reference,
         concept=spec.concept,
-        amount_cop=spec.amount_cop,
+        amount_cop=amount_cop,
         credits_to_add=spec.credits_to_add,
         status=PaymentOrderStatus.PENDING.value,
         customer_email=user.email.lower(),
@@ -164,19 +175,22 @@ def create_payment_order(
 
     from app.application.billing.checkout_service import wompi_return_base_url
 
-    redirect_url = f"{wompi_return_base_url()}/api/v1/billing/wompi/return?ref={reference}"
+    return_path = "/precios" if spec.is_subscription else "/mi-plan"
+    redirect_url = bold_return_url(return_path, reference)
 
     return {
+        "provider": "bold",
         "reference": reference,
         "concept": spec.concept,
         "label": spec.label,
-        "amount_cop": spec.amount_cop,
+        "amount_cop": amount_cop,
         "amount_in_cents": amount_in_cents,
         "credits_to_add": spec.credits_to_add,
         "currency": "COP",
-        "public_key": settings.wompi_public_key,
+        "public_key": settings.bold_identity_key,
         "integrity_signature": integrity_signature,
         "redirect_url": redirect_url,
+        "description": spec.label[:100],
         "customer_email": user.email,
         "customer_name": user.full_name or user.email.split("@")[0],
     }
@@ -361,7 +375,28 @@ def sync_order_with_wompi(
     )
 
 
+def sync_order_with_bold(db: Session, *, order: PaymentOrder) -> bool:
+    voucher = fetch_bold_voucher(order.reference)
+    if not voucher:
+        return False
+    status = str(voucher.get("payment_status") or "").upper()
+    if status in {"", "NO_TRANSACTION_FOUND", "PROCESSING", "PENDING"}:
+        return False
+    if not bold_voucher_matches(voucher, reference=order.reference, amount_cop=order.amount_cop):
+        log.warning("Bold voucher no coincide con orden %s", order.reference)
+        return False
+    return fulfill_payment_order(
+        db,
+        order=order,
+        gateway_tx_id=str(voucher.get("transaction_id") or "") or None,
+        wompi_status=bold_status_to_checkout(status),
+        failure_reason=status,
+    )
+
+
 def sync_order_by_reference(db: Session, *, order: PaymentOrder) -> bool:
+    if bold_enabled():
+        return sync_order_with_bold(db, order=order)
     try:
         transaction = find_transaction_by_reference(order.reference)
     except WompiError:

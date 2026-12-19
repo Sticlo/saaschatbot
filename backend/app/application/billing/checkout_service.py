@@ -16,6 +16,14 @@ from app.application.billing.subscription_service import (
     subscription_is_paid,
 )
 from app.application.billing.tenant_service import log_audit
+from app.application.billing.bold_service import (
+    bold_enabled,
+    bold_integrity_signature,
+    bold_return_url,
+    bold_status_to_checkout,
+    bold_voucher_matches,
+    fetch_bold_voucher,
+)
 from app.application.billing.wompi_service import (
     WompiError,
     build_integrity_signature,
@@ -60,9 +68,9 @@ def create_checkout(
     user: User,
     plan_slug: str,
 ) -> dict[str, Any]:
-    if not wompi_enabled():
+    if not bold_enabled():
         raise CheckoutError(
-            "Pagos con Wompi aún no están configurados en el servidor."
+            "Pagos aún no están configurados en el servidor."
         )
 
     plan = get_plan_by_slug(db, plan_slug)
@@ -86,9 +94,12 @@ def create_checkout(
     ):
         raise CheckoutError("Ya tienes este plan activo")
 
-    amount_in_cents = cop_to_wompi_cents(plan.price_cop)
+    from app.application.billing.bold_service import charge_amount_cop
+
+    amount_cop = charge_amount_cop(user.email, plan.price_cop)
+    amount_in_cents = cop_to_wompi_cents(amount_cop)
     reference = new_reference(tenant.id)
-    integrity_signature = build_integrity_signature(reference, amount_in_cents)
+    integrity_signature = bold_integrity_signature(reference, amount_cop)
 
     checkout = PaymentCheckout(
         tenant_id=tenant.id,
@@ -102,15 +113,18 @@ def create_checkout(
     db.add(checkout)
     db.flush()
 
-    redirect_url = f"{wompi_return_base_url()}/api/v1/billing/wompi/return?ref={reference}"
+    redirect_url = bold_return_url("/precios", reference)
 
     return {
+        "provider": "bold",
         "reference": reference,
+        "amount_cop": amount_cop,
         "amount_in_cents": amount_in_cents,
         "currency": "COP",
-        "public_key": settings.wompi_public_key,
+        "public_key": settings.bold_identity_key,
         "integrity_signature": integrity_signature,
         "redirect_url": redirect_url,
+        "description": f"Omitel {plan.name}"[:100],
         "plan_slug": plan.slug,
         "plan_name": plan.name,
         "customer_email": user.email,
@@ -272,8 +286,31 @@ def sync_checkout_with_wompi(
     )
 
 
+def sync_checkout_with_bold(db: Session, *, checkout: PaymentCheckout) -> bool:
+    """Confirma el botón de Bold consultando la venta. El estado de la URL no basta."""
+    voucher = fetch_bold_voucher(checkout.reference)
+    if not voucher:
+        return False
+    status = str(voucher.get("payment_status") or "").upper()
+    if status in {"", "NO_TRANSACTION_FOUND", "PROCESSING", "PENDING"}:
+        return False
+    amount_cop = int(checkout.amount_in_cents) // 100
+    if not bold_voucher_matches(voucher, reference=checkout.reference, amount_cop=amount_cop):
+        log.warning("Bold voucher no coincide con checkout %s", checkout.reference)
+        return False
+    return fulfill_checkout(
+        db,
+        checkout=checkout,
+        wompi_transaction_id=str(voucher.get("transaction_id") or "") or None,
+        wompi_status=bold_status_to_checkout(status),
+        failure_reason=status,
+    )
+
+
 def sync_checkout_by_reference(db: Session, *, checkout: PaymentCheckout) -> bool:
-    """Al volver de la página de Wompi sin id de transacción: se busca por nuestra referencia."""
+    """Al volver de la página de pago sin id de transacción: se busca por nuestra referencia."""
+    if bold_enabled():
+        return sync_checkout_with_bold(db, checkout=checkout)
     try:
         transaction = find_transaction_by_reference(checkout.reference)
     except WompiError:

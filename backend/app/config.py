@@ -198,6 +198,11 @@ class Settings(BaseSettings):
     meta_embedded_signup_config_id: str = ""
     # whatsapp_business_app_onboarding = coexistencia (el cliente conserva la app de WhatsApp Business).
     meta_embedded_signup_feature_type: str = "whatsapp_business_app_onboarding"
+    # Con el registro oficial activo, solo estos correos siguen viendo el QR.
+    legacy_qr_emails: str = (
+        "bajoelcieloglamping@gmail.com,hotelcannesmedellin@gmail.com,"
+        "rineventos@gmail.com,kofix459@gmail.com"
+    )
 
     # Chatwoot — sincronización WhatsApp vía WAHA/Evolution ↔ Chatwoot ↔ panel
     chatwoot_enabled: bool = True
@@ -236,6 +241,15 @@ class Settings(BaseSettings):
     auth_login_window_seconds: int = 900
     auth_forgot_max_attempts: int = 5
     auth_forgot_window_seconds: int = 3600
+
+    # Bold — única pasarela de cobro.
+    bold_identity_key: str = ""
+    bold_secret_key: str = ""
+    # En pruebas la firma del webhook de Bold usa una clave vacía.
+    bold_sandbox: bool = False
+    # Cobro de prueba: solo este correo paga este valor. El precio público no cambia.
+    bold_test_payer_email: str = "kofix459@gmail.com"
+    bold_test_amount_cop: int = 1000
 
     # Wompi — pagos COP (Colombia)
     wompi_public_key: str = ""

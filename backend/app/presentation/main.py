@@ -255,10 +255,17 @@ def api_root():
 def _panel_csp(request: Request) -> str:
     host = request.headers.get("host") or ""
     ws = f"wss://{host}" if settings.is_production() else f"ws://{host} wss://{host}"
+    # Embedded Signup carga el SDK de Meta y abre la ventana de Facebook.
+    meta_script = "https://connect.facebook.net"
+    meta_connect = "https://graph.facebook.com https://www.facebook.com https://web.facebook.com"
+    meta_frame = "https://www.facebook.com https://web.facebook.com https://staticxx.facebook.com"
     return (
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; "
-        f"connect-src 'self' {ws}; object-src 'none'; frame-ancestors 'none'; "
+        "default-src 'self'; "
+        f"script-src 'self' {meta_script}; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob: https://www.facebook.com https://staticxx.facebook.com; "
+        "media-src 'self' data: blob:; font-src 'self'; "
+        f"connect-src 'self' {ws} {meta_connect}; "
+        f"frame-src {meta_frame}; object-src 'none'; frame-ancestors 'none'; "
         "base-uri 'self'; form-action 'self'"
     )
 
@@ -276,7 +283,12 @@ def panel(request: Request):
     )
     return HTMLResponse(
         body,
-        headers={"Content-Security-Policy": _panel_csp(request), "Cache-Control": "no-cache"},
+        headers={
+            "Content-Security-Policy": _panel_csp(request),
+            "Cache-Control": "no-cache",
+            # same-origin corta el retorno de FB.login; el popup de Meta necesita volver a esta ventana.
+            "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+        },
     )
 
 

@@ -36,6 +36,7 @@ PUBLIC_PLANS: list[dict[str, Any]] = [
             "setup_fee_cop": 0,
             "setup_fee_label": "Gratis en promoción",
             "tier": "normal",
+            "official_whatsapp_api": True,
         },
     },
     {
@@ -59,6 +60,7 @@ PUBLIC_PLANS: list[dict[str, Any]] = [
             "priority_support": True,
             "unrestricted": True,
             "uncensored_ai": True,
+            "official_whatsapp_api": True,
         },
     },
     {

@@ -4,7 +4,7 @@ export const routes: Routes = [
   {
     path: '',
     loadComponent: () => import('./pages/home/home.component').then((m) => m.HomeComponent),
-    title: 'Omitel — WhatsApp con IA',
+    title: 'Omitel: WhatsApp con IA, por la API oficial',
   },
   {
     path: 'precios',
@@ -68,6 +68,12 @@ export const routes: Routes = [
     path: 'cookies',
     loadComponent: () => import('./pages/legal/cookies/cookies.component').then((m) => m.CookiesComponent),
     title: 'Política de Cookies — Omitel',
+  },
+  {
+    path: 'eliminacion-de-datos',
+    loadComponent: () =>
+      import('./pages/legal/data-deletion/data-deletion.component').then((m) => m.DataDeletionComponent),
+    title: 'Eliminación de datos — Omitel',
   },
   { path: '**', redirectTo: '' },
 ];

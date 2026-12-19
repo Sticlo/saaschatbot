@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/panel/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/panel/apple-touch-icon.png">
   <script src="/static/panel/theme.js?v=1"></script>
-  <link rel="stylesheet" href="/static/panel/styles.css?v=135" />
+  <link rel="stylesheet" href="/static/panel/styles.css?v=137" />
 </head>
 <body>
   <div id="app">
@@ -138,6 +138,7 @@
             <button id="wa-reset-chats-btn" class="menu-item hidden">Limpiar chats de otro celular</button>
             <a id="wa-chatwoot-link" class="menu-item hidden" href="#" target="_blank" rel="noopener noreferrer">Abrir Chatwoot</a>
             <button id="wa-meta-template-btn" class="menu-item hidden">Crear plantilla de Meta</button>
+            <button id="wa-migrate-menu-btn" class="menu-item hidden">Pasar a WhatsApp oficial</button>
             <button id="wa-disconnect-btn" class="menu-item menu-danger hidden">Desvincular WhatsApp</button>
           </div>
           <button id="logout-btn" class="menu-item menu-danger">Cerrar sesión</button>
@@ -180,7 +181,11 @@
                 Interesados <span id="interested-count-badge" class="tab-count-badge hidden">0</span>
               </button>
               <button type="button" id="tab-chats-not-interested" class="chat-tab">No interesados</button>
+              <button type="button" id="tab-chats-ads" class="chat-tab">
+                Anuncios <span id="ads-count-badge" class="tab-count-badge hidden">0</span>
+              </button>
             </div>
+            <p id="ads-summary" class="ads-summary hidden"></p>
             <ul id="conversation-list" class="conversation-list"></ul>
           </div>
         </aside>
@@ -209,12 +214,14 @@
               <h3 id="wa-setup-title">Conecta tu WhatsApp</h3>
               <p id="wa-setup-text" class="muted">Escanea el código QR con tu celular. En un minuto la IA empieza a atender a tus clientes.</p>
               <button type="button" id="wa-setup-btn" class="btn primary">Mostrar código QR</button>
+              <button type="button" id="wa-migrate-official-btn" class="btn ghost hidden">Pasar a WhatsApp oficial</button>
               <p id="wa-setup-error" class="error wa-setup-error hidden" role="alert"></p>
               <button type="button" id="wa-setup-alt-btn" class="link-btn wa-setup-alt">¿Solo tienes este celular? Conéctate con un código</button>
               <div id="wa-meta-setup" class="wa-meta-setup hidden">
-                <p class="muted">Plan Blindado: WhatsApp oficial (Meta Cloud API), sin QR.</p>
+                <p id="wa-meta-setup-label" class="muted">WhatsApp oficial (Meta Cloud API), sin QR.</p>
                 <button type="button" id="wa-embedded-btn" class="btn primary hidden">Conectar con WhatsApp Business</button>
-                <p id="wa-embedded-hint" class="muted hidden">Se abrirá una ventana de Meta. Tu WhatsApp Business actual puede seguir usándose en el celular.</p>
+                <p id="wa-embedded-hint" class="muted hidden">Se abrirá una ventana de Meta. Ahí aceptas los términos de WhatsApp Business. Meta factura a tu negocio los mensajes que correspondan. Omitel cobra solo el software.</p>
+                <div id="wa-meta-manual">
                 <label class="field">
                   <span>Phone number ID</span>
                   <input id="wa-meta-phone-id" type="text" autocomplete="off" placeholder="Ej. 1453176524551464" />
@@ -228,6 +235,7 @@
                   <input id="wa-meta-token" type="password" autocomplete="off" placeholder="System User token" />
                 </label>
                 <button type="button" id="wa-meta-connect-btn" class="btn primary">Conectar Meta oficial</button>
+                </div>
               </div>
             </div>
             <div id="empty-ready" class="empty-ready hidden">
@@ -247,6 +255,7 @@
                 <div class="chat-header-name">
                   <h3 id="chat-title">—</h3>
                   <span id="chat-phone" class="chat-contact-phone muted"></span>
+                  <p id="chat-ad-origin" class="chat-ad-origin hidden"></p>
                 </div>
                 <div id="chat-assignee" class="chat-assignee hidden">
                   <span id="chat-assignee-chip" class="assignee-chip"></span>
@@ -1247,6 +1256,6 @@
       </div>
     </form>
   </dialog>
-  <script src="/static/panel/app.js?v=219"></script>
+  <script src="/static/panel/app.js?v=226"></script>
 </body>
 </html>

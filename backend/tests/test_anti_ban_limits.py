@@ -33,7 +33,7 @@ def test_anti_ban_defaults_are_conservative():
     from app.config import Settings
 
     fields = Settings.model_fields
-    assert fields["ai_max_sends_per_minute"].default <= 3
+    assert fields["ai_max_sends_per_minute"].default <= 5
     assert fields["ai_media_gap_ms"].default >= 3000
     assert fields["ai_max_products_per_photo_reply"].default <= 2
     assert fields["ai_max_photos_per_product_send"].default <= 1

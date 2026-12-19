@@ -11,6 +11,12 @@
     @if (error && !showMethodForm) {
       <p class="notice notice-error" role="alert">{{ error }}</p>
     }
+    @if (orderError) {
+      <p class="notice notice-error" role="alert">{{ orderError }}</p>
+    }
+    @if (orderMessage) {
+      <p class="notice notice-ok" role="status">{{ orderMessage }}</p>
+    }
 
     @if (loading) {
       <div class="card plan-card skeleton" aria-busy="true"></div>
@@ -94,10 +100,10 @@
 
         @if (canRenewInWompi && paymentsOnline) {
           <div class="wompi-pay">
-            <a class="btn btn-ghost" routerLink="/precios" [queryParams]="{ plan: subscription.plan.slug, once: 1 }">
-              Renovar 30 días en Wompi · {{ formatCop(subscription.plan.price_cop) }}
-            </a>
-            <p class="hint">O activa el cobro automático abajo para no tener que acordarte cada mes.</p>
+            <button type="button" class="btn btn-ghost" [disabled]="!!buyingConcept" (click)="renewPlan()">
+              {{ buyingConcept === 'renew' ? 'Abriendo pago…' : 'Renovar 30 días · ' + formatCop(subscription.plan.price_cop) }}
+            </button>
+            <p class="hint">El pago se hace en Bold. Tu plan actual se renueva por el mismo valor.</p>
           </div>
         }
 
@@ -141,7 +147,7 @@
           </a>
         } @else if (!autoRenewAvailable) {
           <p class="muted">
-            El cobro automático estará disponible muy pronto. Mientras tanto puedes pagar desde
+            El cobro es manual en Bold. Puedes pagar o renovar desde
             <a routerLink="/precios">Precios</a>.
           </p>
         } @else if (!showMethodForm) {
@@ -356,7 +362,7 @@
         <article class="card plan-card topups-card" id="recargas">
           <div>
             <h2>Recargar respuestas adicionales</h2>
-            <p class="muted">Pago directo con Nequi, PSE o Tarjeta vía Wompi. Se suman al instante y no vencen nunca.</p>
+            <p class="muted">Pago con Nequi, PSE o tarjeta en Bold. Se suman al instante y no vencen nunca.</p>
           </div>
 
           @if (orderMessage) {
@@ -383,7 +389,7 @@
                   [disabled]="!paymentsOnline || !!buyingConcept"
                   (click)="buyTopup(pkg.concept)"
                 >
-                  {{ buyingConcept === pkg.concept ? 'Abriendo Wompi…' : 'Recargar con Wompi' }}
+                  {{ buyingConcept === pkg.concept ? 'Abriendo pago…' : 'Recargar' }}
                 </button>
               </div>
             }

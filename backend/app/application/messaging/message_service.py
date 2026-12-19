@@ -569,6 +569,7 @@ def save_inbound_message(
     live: Optional[bool] = None,
     quoted_id: str = "",
     quoted_body: str = "",
+    ad_referral: Optional[dict] = None,
 ) -> Optional[Message]:
     """`live`: mensaje que acaba de llegar (puede activar la IA del chat). Por defecto sigue a
     `publish`; el webhook y el pull en vivo publican ellos mismos pero son tráfico en vivo."""
@@ -683,6 +684,14 @@ def save_inbound_message(
 
     if conversation.status == ConversationStatus.EXCLUDED.value:
         return None
+
+    if ad_referral:
+        from app.application.conversations.ad_referral_service import apply_ad_referral
+
+        if apply_ad_referral(conversation, ad_referral) and publish:
+            from app.application.realtime.realtime_service import publish_conversation_updated
+
+            publish_conversation_updated(tenant.id, conversation)
 
     message = _save_message(
         db,
@@ -813,6 +822,7 @@ def save_outbound_from_phone(
     created_at: Optional[datetime] = None,
     quoted_id: str = "",
     quoted_body: str = "",
+    pause_ai: bool = True,
 ) -> Optional[Message]:
     """Sincroniza mensajes enviados desde el celular (fromMe=true)."""
     if not body.strip() or whatsapp_connection_id is None:
@@ -941,9 +951,10 @@ def save_outbound_from_phone(
     )
 
     # Celular ya no fuerza manual; solo la app. Se deja el hook por compatibilidad.
-    from app.application.ai.ai_service import pause_ai_on_phone_outbound
+    if pause_ai:
+        from app.application.ai.ai_service import pause_ai_on_phone_outbound
 
-    pause_ai_on_phone_outbound(db, tenant=tenant, conversation=conversation, body=body)
+        pause_ai_on_phone_outbound(db, tenant=tenant, conversation=conversation, body=body)
 
     if publish:
         db.refresh(message)

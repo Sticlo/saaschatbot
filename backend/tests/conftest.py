@@ -33,11 +33,19 @@ settings.wompi_private_key = ""
 settings.wompi_integrity_secret = ""
 settings.wompi_events_secret = ""
 settings.wompi_api_base_url = ""
+settings.bold_identity_key = ""
+settings.bold_secret_key = ""
+settings.bold_sandbox = False
 # La IA contesta apenas se procesa el job: las pruebas de la espera por ráfagas la encienden.
 settings.ai_burst_quiet_seconds = 0
 settings.ai_burst_max_wait_seconds = 0
 # Seguimientos, recordatorios y avisos tienen sus propias pruebas; las de apagado lo apagan.
 settings.whatsapp_proactive_messages = True
+# Las pruebas locales no deben heredar el registro oficial ni apagar los avisos que ellas miden.
+settings.meta_embedded_signup_config_id = ""
+# El cobro de prueba de $1.000 no debe alterar las órdenes de las cuentas de prueba.
+settings.bold_test_payer_email = ""
+settings.bold_test_amount_cop = 0
 
 
 def _prepare_test_database() -> bool:
@@ -234,6 +242,10 @@ def _disable_rate_limits_in_tests(monkeypatch):
     from app.application.ai import ai_service
 
     monkeypatch.setattr(ai_service, "is_personal_chat", lambda lines, business_name="": False)
+    # En producción los avisos a WhatsApp personal siguen apagados. Las pruebas miden el envío.
+    from app.application.conversations import interest_alert_service
+
+    monkeypatch.setattr(interest_alert_service, "ALERTS_ENABLED", True)
 
 
 @pytest.fixture()

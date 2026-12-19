@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from app.application.billing.bold_service import bold_enabled, verify_bold_signature
 from app.application.billing.checkout_service import (
     CheckoutError,
     create_checkout,
@@ -15,6 +16,7 @@ from app.application.billing.checkout_service import (
     handle_wompi_event,
     site_checkout_return_url,
     sync_checkout_by_reference,
+    sync_checkout_with_bold,
     sync_checkout_with_wompi,
 )
 from app.application.billing.auto_renew_service import (
@@ -33,6 +35,7 @@ from app.application.billing.payment_order_service import (
     get_order_for_tenant,
     site_order_return_url,
     sync_order_by_reference,
+    sync_order_with_bold,
     sync_order_with_wompi,
 )
 from app.application.billing.subscription_service import get_tenant_subscription
@@ -74,14 +77,24 @@ log = logging.getLogger(__name__)
 
 @router.get("/config", response_model=BillingConfigResponse)
 def billing_config():
-    enabled = wompi_enabled()
+    if bold_enabled():
+        return BillingConfigResponse(
+            enabled=True,
+            public_key=settings.bold_identity_key,
+            sandbox=settings.bold_sandbox,
+            sync_enabled=True,
+            auto_renew_enabled=False,
+            api_base=None,
+            provider="bold",
+        )
     return BillingConfigResponse(
-        enabled=enabled,
-        public_key=settings.wompi_public_key if enabled else None,
-        sandbox=wompi_is_sandbox() if enabled else False,
-        sync_enabled=wompi_sync_enabled(),
-        auto_renew_enabled=wompi_sync_enabled(),
-        api_base=wompi_api_base() if enabled else None,
+        enabled=False,
+        public_key=None,
+        sandbox=False,
+        sync_enabled=False,
+        auto_renew_enabled=False,
+        api_base=None,
+        provider="bold",
     )
 
 
@@ -127,7 +140,7 @@ def checkout_status(
     if checkout is None:
         raise HTTPException(status_code=404, detail="Checkout no encontrado")
 
-    if checkout.status == "pending" and wompi_sync_enabled() and sync_checkout_by_reference(db, checkout=checkout):
+    if checkout.status == "pending" and (bold_enabled() or wompi_sync_enabled()) and sync_checkout_by_reference(db, checkout=checkout):
         db.commit()
         db.refresh(checkout)
     return _checkout_status_response(checkout)
@@ -154,10 +167,10 @@ def sync_checkout(
     current: RequireOwner,
     db: Session = Depends(get_db),
 ):
-    if not wompi_sync_enabled():
+    if not bold_enabled() and not wompi_sync_enabled():
         raise HTTPException(
             status_code=503,
-            detail="Sincronización con Wompi no configurada (falta WOMPI_PRIVATE_KEY).",
+            detail="Sincronización de pagos no configurada.",
         )
 
     checkout = get_checkout_for_tenant(
@@ -170,11 +183,14 @@ def sync_checkout(
         db.refresh(checkout)
         return _checkout_status_response(checkout)
 
-    sync_checkout_with_wompi(
-        db,
-        checkout=checkout,
-        transaction_id=body.transaction_id.strip(),
-    )
+    if bold_enabled():
+        sync_checkout_with_bold(db, checkout=checkout)
+    else:
+        sync_checkout_with_wompi(
+            db,
+            checkout=checkout,
+            transaction_id=body.transaction_id.strip(),
+        )
     db.commit()
     db.refresh(checkout)
     return _checkout_status_response(checkout)
@@ -253,6 +269,49 @@ async def wompi_webhook(
         log.exception("Error procesando webhook Wompi")
         raise HTTPException(status_code=500, detail="Error interno") from None
 
+    return {"ok": True}
+
+
+@router.post("/bold/webhook", status_code=status.HTTP_200_OK)
+async def bold_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+    x_bold_signature: Optional[str] = Header(default=None, alias="X-Bold-Signature"),
+):
+    raw = await request.body()
+    if not bold_enabled() or not verify_bold_signature(raw, x_bold_signature):
+        log.warning("Bold webhook firma inválida")
+        raise HTTPException(status_code=401, detail="Firma inválida")
+    try:
+        import json
+
+        event = json.loads(raw.decode("utf-8") or "{}")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="JSON inválido") from exc
+
+    data = event.get("data") if isinstance(event, dict) else None
+    metadata = data.get("metadata") if isinstance(data, dict) else None
+    reference = ""
+    if isinstance(metadata, dict):
+        reference = str(metadata.get("reference") or "").strip()
+    if not reference:
+        return {"ok": True}
+
+    try:
+        order = get_order_by_reference(db, reference)
+        if order is not None:
+            if order.status == "pending":
+                sync_order_with_bold(db, order=order)
+                db.commit()
+            return {"ok": True}
+        checkout = get_checkout_by_reference(db, reference)
+        if checkout is not None and checkout.status == "pending":
+            sync_checkout_with_bold(db, checkout=checkout)
+            db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("Error procesando webhook Bold")
+        raise HTTPException(status_code=500, detail="Error interno") from None
     return {"ok": True}
 
 
@@ -469,7 +528,7 @@ def get_order_status(
     order = get_order_for_tenant(db, tenant_id=current.tenant_id, reference=reference.strip())
     if order is None:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
-    if order.status == "pending" and wompi_sync_enabled() and sync_order_by_reference(db, order=order):
+    if order.status == "pending" and (bold_enabled() or wompi_sync_enabled()) and sync_order_by_reference(db, order=order):
         db.commit()
         db.refresh(order)
     return _order_status_response(order)
@@ -482,10 +541,10 @@ def sync_order_endpoint(
     current: RequireOwner,
     db: Session = Depends(get_db),
 ):
-    if not wompi_sync_enabled():
+    if not bold_enabled() and not wompi_sync_enabled():
         raise HTTPException(
             status_code=503,
-            detail="Sincronización con Wompi no configurada (falta WOMPI_PRIVATE_KEY).",
+            detail="Sincronización de pagos no configurada.",
         )
     order = get_order_for_tenant(db, tenant_id=current.tenant_id, reference=reference.strip())
     if order is None:
@@ -493,7 +552,10 @@ def sync_order_endpoint(
     if order.status != "pending":
         db.refresh(order)
         return _order_status_response(order)
-    sync_order_with_wompi(db, order=order, transaction_id=body.transaction_id.strip())
+    if bold_enabled():
+        sync_order_with_bold(db, order=order)
+    else:
+        sync_order_with_wompi(db, order=order, transaction_id=(body.transaction_id or "").strip())
     db.commit()
     db.refresh(order)
     return _order_status_response(order)

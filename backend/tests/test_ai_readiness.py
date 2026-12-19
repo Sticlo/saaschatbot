@@ -48,7 +48,7 @@ def test_readiness_lists_what_is_missing():
 def test_prices_come_from_the_inventory():
     # Sin inventario: falta precios (hay que cargar productos).
     assert _missing(COMPLETE, []) == ["prices"]
-    assert _missing({**COMPLETE, "products_services": "", "price_range": ""}, []) == ["prices"]
+    assert _missing({**COMPLETE, "products_services": "", "price_range": ""}, []) == ["products", "prices"]
 
     # Con inventario, productos sin precio NO bloquean prender la IA.
     botas = SimpleNamespace(name="Botas negras", price_cop=None)

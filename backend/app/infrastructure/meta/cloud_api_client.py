@@ -252,7 +252,9 @@ class MetaCloudAPIClient:
         access_token: str,
     ) -> dict:
         url = f"{_graph_base()}/{phone_number_id}"
-        params = {"fields": "display_phone_number,verified_name,quality_rating"}
+        params = {
+            "fields": "display_phone_number,verified_name,quality_rating,status,is_on_biz_app,platform_type"
+        }
         try:
             with httpx.Client(timeout=20.0) as client:
                 response = client.get(
@@ -285,15 +287,68 @@ class MetaCloudAPIClient:
             raise MetaCloudAPIError("Meta no devolvió access_token al canjear el código", response.status_code, data)
         return token
 
-    def subscribe_waba_to_app(self, *, waba_id: str, access_token: str) -> dict:
+    def register_phone_number(self, *, phone_number_id: str, access_token: str, pin: str) -> dict:
+        """Registra el número en Cloud API. El PIN queda como verificación en dos pasos."""
+        pin = (pin or "").strip()
+        if len(pin) != 6 or not pin.isdigit():
+            raise MetaCloudAPIError("El PIN de registro de WhatsApp debe tener 6 dígitos")
+        url = f"{_graph_base()}/{phone_number_id}/register"
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                response = client.post(
+                    url,
+                    headers=_auth_headers(access_token),
+                    json={"messaging_product": "whatsapp", "pin": pin},
+                )
+        except httpx.HTTPError as exc:
+            raise MetaCloudAPIError(f"No se pudo registrar el número en Cloud API: {exc}") from exc
+        return self._parse_json(response)
+
+    def list_waba_phone_numbers(self, *, waba_id: str, access_token: str) -> list[dict]:
+        """Números del WABA. En convivencia el registro puede devolver solo el waba_id."""
+        url = f"{_graph_base()}/{waba_id}/phone_numbers"
+        params = {"fields": "id,display_phone_number,status,is_on_biz_app,platform_type"}
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.get(url, headers=_auth_headers(access_token), params=params)
+        except httpx.HTTPError as exc:
+            raise MetaCloudAPIError(f"No se pudieron consultar los números del WABA: {exc}") from exc
+        data = self._parse_json(response)
+        rows = data.get("data") if isinstance(data.get("data"), list) else []
+        return [row for row in rows if isinstance(row, dict)]
+
+    def request_smb_app_sync(self, *, phone_number_id: str, access_token: str, sync_type: str) -> dict:
+        """Pide contactos o historial de la app. Meta solo acepta cada sync_type una vez."""
+        url = f"{_graph_base()}/{phone_number_id}/smb_app_data"
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                response = client.post(
+                    url,
+                    headers=_auth_headers(access_token),
+                    json={"messaging_product": "whatsapp", "sync_type": sync_type},
+                )
+        except httpx.HTTPError as exc:
+            raise MetaCloudAPIError(f"No se pudo pedir la sincronización de WhatsApp Business: {exc}") from exc
+        return self._parse_json(response)
+
+    def subscribe_waba_to_app(
+        self,
+        *,
+        waba_id: str,
+        access_token: str,
+        coexistence: bool = False,
+    ) -> dict:
         """Suscribe la app Omitel al WABA del cliente para recibir mensajes en el webhook."""
+        fields = "messages"
+        if coexistence:
+            fields = "messages,history,smb_app_state_sync,smb_message_echoes,account_update"
         url = f"{_graph_base()}/{waba_id}/subscribed_apps"
         try:
             with httpx.Client(timeout=20.0) as client:
                 response = client.post(
                     url,
                     headers={"Authorization": f"Bearer {access_token}"},
-                    data={"subscribed_fields": "messages"},
+                    data={"subscribed_fields": fields},
                 )
         except httpx.HTTPError as exc:
             raise MetaCloudAPIError(f"No se pudo suscribir el WABA: {exc}") from exc

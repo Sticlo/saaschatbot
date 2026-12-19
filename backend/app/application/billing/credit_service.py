@@ -158,11 +158,11 @@ def _notify_credit_alert(
 
 def can_process_ai(db: Session, tenant: Tenant) -> CreditCheckResult:
     """Verifica antes de invocar DeepSeek o Gemini si el tenant puede consumir IA."""
-    plan_credits = max(0, int(tenant.plan_credits or 0))
-    topup_credits = max(0, int(tenant.topup_credits or 0))
+    plan_credits = max(0, int(getattr(tenant, "plan_credits", 0) or 0))
+    topup_credits = max(0, int(getattr(tenant, "topup_credits", 0) or 0))
 
     # Modo Legado / Shadow Mode: JAMÁS detiene la IA de clientes antiguos.
-    if not bool(tenant.enforce_credits):
+    if not bool(getattr(tenant, "enforce_credits", False)):
         return CreditCheckResult(
             allowed=True,
             reason=None,
@@ -171,7 +171,7 @@ def can_process_ai(db: Session, tenant: Tenant) -> CreditCheckResult:
             topup_credits=topup_credits,
         )
 
-    status = (tenant.plan_status or PlanStatus.ACTIVE.value).lower()
+    status = (getattr(tenant, "plan_status", None) or PlanStatus.ACTIVE.value).lower()
     if status == PlanStatus.PAST_DUE.value:
         return CreditCheckResult(
             allowed=False,

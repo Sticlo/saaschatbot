@@ -64,7 +64,11 @@ def test_time_already_typing_while_thinking_is_not_waited_again(monkeypatch):
 def test_typing_shows_while_the_ai_thinks(monkeypatch):
     calls, read = [], []
     monkeypatch.setattr(wa, "uses_waha", lambda: False)
-    monkeypatch.setattr(wa, "gateway_send_typing", lambda instance, jid, delay_ms: calls.append((instance, jid, delay_ms)))
+    monkeypatch.setattr(
+        wa,
+        "gateway_send_typing",
+        lambda instance, jid, delay_ms, session=None: calls.append((instance, jid, delay_ms)),
+    )
     monkeypatch.setattr(wa, "mark_customer_messages_read", lambda db, session, conversation: read.append(conversation.id))
     monkeypatch.setattr(wa.settings, "ai_thinking_typing_ms", 20000)
     conv = _conv()

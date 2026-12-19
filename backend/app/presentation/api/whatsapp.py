@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.shared.core.deps import RequireAgent, RequireOwner, RequireViewer
 from app.infrastructure.persistence.database import get_db
-from app.domain.entities import Tenant, WhatsAppSession
+from app.domain.entities import Tenant, User, WhatsAppSession
 from app.domain.entities.enums import WhatsAppStatus
 from app.presentation.schemas.whatsapp import (
     WhatsAppChatsDebugResponse,
@@ -97,7 +97,39 @@ def _session_phone_lock(session: WhatsAppSession) -> Optional[str]:
     return None
 
 
-def _session_response(session: WhatsAppSession, *, phone_lock: Optional[str] = None) -> WhatsAppStatusResponse:
+def _legacy_qr_emails() -> set[str]:
+    from app.config import settings
+
+    return {
+        email.strip().lower()
+        for email in (settings.legacy_qr_emails or "").split(",")
+        if email.strip()
+    }
+
+
+def _tenant_may_use_legacy_qr(db: Session, tenant: Tenant, session: Optional[WhatsAppSession]) -> bool:
+    """Con la API oficial activa, el QR queda solo para los correos autorizados."""
+    from app.config import settings
+
+    if session is not None and (session.provider or "evolution") == "meta":
+        return False
+    if session is not None and _session_official_migration(session):
+        return False
+    if not (settings.meta_embedded_signup_config_id or "").strip():
+        return True
+    emails = {
+        (email or "").strip().lower()
+        for (email,) in db.query(User.email).filter(User.tenant_id == tenant.id).all()
+    }
+    return bool(emails & _legacy_qr_emails())
+
+
+def _session_response(
+    session: WhatsAppSession,
+    *,
+    phone_lock: Optional[str] = None,
+    legacy_qr_allowed: bool = False,
+) -> WhatsAppStatusResponse:
     from app.application.chatwoot.chatwoot_service import chatwoot_panel_url
 
     return WhatsAppStatusResponse(
@@ -114,6 +146,8 @@ def _session_response(session: WhatsAppSession, *, phone_lock: Optional[str] = N
         last_disconnected_at=session.last_disconnected_at,
         chatwoot_inbox_url=chatwoot_panel_url(session),
         meta_phone_number_id=getattr(session, "meta_phone_number_id", None),
+        official_migration=_session_official_migration(session),
+        legacy_qr_allowed=legacy_qr_allowed,
     )
 
 
@@ -127,7 +161,13 @@ def _connect_response(session: WhatsAppSession) -> WhatsAppConnectResponse:
         phone_number=session.phone_number,
         pairing_code=_session_pairing_code(session),
         meta_phone_number_id=getattr(session, "meta_phone_number_id", None),
+        official_migration=_session_official_migration(session),
     )
+
+
+def _session_official_migration(session: WhatsAppSession) -> bool:
+    meta = getattr(session, "metadata_json", None) or {}
+    return bool(isinstance(meta, dict) and meta.get("official_migration"))
 
 
 def _pairing_phone(body: Optional[WhatsAppConnectRequest]) -> Optional[str]:
@@ -166,6 +206,35 @@ def connect_whatsapp(
         return _connect_whatsapp(request, current, db, pairing_phone=pairing_phone)
 
 
+def _reject_new_qr_when_official_signup_is_on(db: Session, tenant: Tenant) -> None:
+    """Con el registro oficial activo, el QR queda solo para los correos autorizados."""
+    from app.config import settings
+
+    if not (settings.meta_embedded_signup_config_id or "").strip():
+        return
+    session = (
+        db.query(WhatsAppSession)
+        .filter(WhatsAppSession.tenant_id == tenant.id)
+        .first()
+    )
+    if _tenant_may_use_legacy_qr(db, tenant, session):
+        return
+    if session is not None and (session.provider or "evolution") == "meta":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este negocio usa WhatsApp oficial. Conéctalo de nuevo con WhatsApp Business.",
+        )
+    if session is not None and _session_official_migration(session):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este negocio está pasando a WhatsApp oficial. Conéctalo con WhatsApp Business.",
+        )
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Las conexiones nuevas se hacen con WhatsApp Business, en la ventana de Meta.",
+    )
+
+
 def _require_active_trial_or_plan(db: Session, tenant: Tenant) -> None:
     if trial_has_expired(get_tenant_subscription(db, tenant.id)):
         raise HTTPException(
@@ -181,6 +250,7 @@ def _connect_whatsapp(
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant no encontrado")
     _require_active_trial_or_plan(db, tenant)
+    _reject_new_qr_when_official_signup_is_on(db, tenant)
 
     try:
         session = start_connection(db, tenant, pairing_phone=pairing_phone)
@@ -208,15 +278,18 @@ def _connect_whatsapp(
 
 
 @router.get("/meta/embedded/config", response_model=WhatsAppEmbeddedSignupConfigResponse)
-def meta_embedded_signup_config(current: RequireOwner):
+def meta_embedded_signup_config(current: RequireOwner, db: Session = Depends(get_db)):
     """Config pública para arrancar Embedded Signup en el panel. Oculto si no hay config_id."""
     from app.config import settings
 
     config_id = (settings.meta_embedded_signup_config_id or "").strip()
     app_id = (settings.meta_app_id or "").strip()
     enabled = bool(config_id and app_id)
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    allowed = bool(tenant and _tenant_allows_meta_cloud(db, tenant))
     return WhatsAppEmbeddedSignupConfigResponse(
         enabled=enabled,
+        allowed=allowed,
         app_id=app_id if enabled else None,
         config_id=config_id if enabled else None,
         graph_api_version=(settings.meta_graph_api_version or "v21.0").strip(),
@@ -231,8 +304,14 @@ def complete_meta_embedded_signup(
     current: RequireOwner,
     db: Session = Depends(get_db),
 ):
-    """Cierra Embedded Signup: canjea el code, vincula el número y suscribe el WABA al webhook."""
-    from app.application.whatsapp.meta_cloud_service import connect_meta_cloud
+    """Cierra Embedded Signup: canjea el code, registra el número y suscribe el WABA al webhook."""
+    from app.application.whatsapp.meta_cloud_service import (
+        connect_meta_cloud,
+        ensure_cloud_api_phone_registered,
+        phone_is_on_business_app,
+        resolve_embedded_phone_number_id,
+        start_coexistence_sync,
+    )
     from app.config import settings
     from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
 
@@ -246,19 +325,43 @@ def complete_meta_embedded_signup(
     if not _tenant_allows_meta_cloud(db, tenant):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="WhatsApp oficial (Meta) está en el plan Blindado. Pide a soporte activarlo o usa META_PILOT_BYPASS_PLAN en piloto.",
+            detail="WhatsApp oficial no está habilitado para este negocio.",
         )
 
     try:
         access_token = meta_cloud_client.exchange_embedded_signup_code(code=body.code)
+        phone_number_id = resolve_embedded_phone_number_id(
+            waba_id=body.waba_id,
+            access_token=access_token,
+            phone_number_id=body.phone_number_id or "",
+            preferred_phone=getattr(tenant, "whatsapp_phone_lock", None) or "",
+        )
+        coexistence = bool(body.coexistence) or phone_is_on_business_app(
+            phone_number_id=phone_number_id,
+            access_token=access_token,
+        )
         session = connect_meta_cloud(
             db,
             tenant,
-            phone_number_id=body.phone_number_id,
+            phone_number_id=phone_number_id,
             access_token=access_token,
             waba_id=body.waba_id,
         )
-        meta_cloud_client.subscribe_waba_to_app(waba_id=body.waba_id, access_token=access_token)
+        ensure_cloud_api_phone_registered(
+            session,
+            access_token=access_token,
+            coexistence=coexistence,
+        )
+        meta_cloud_client.subscribe_waba_to_app(
+            waba_id=body.waba_id,
+            access_token=access_token,
+            coexistence=coexistence,
+        )
+        if coexistence:
+            meta = dict(session.metadata_json or {})
+            meta["coexistence"] = True
+            session.metadata_json = meta
+            start_coexistence_sync(session, access_token=access_token)
         log_audit(
             db,
             tenant_id=tenant.id,
@@ -273,6 +376,59 @@ def complete_meta_embedded_signup(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return _connect_response(session)
+
+
+@router.post("/migrate-official", response_model=WhatsAppStatusResponse)
+def migrate_whatsapp_to_official(
+    request: Request,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    """Pasa una cuenta que ya usaba QR a la conexión oficial, sin borrar chats ni configuración."""
+    from app.config import settings
+
+    if not (settings.meta_embedded_signup_config_id or "").strip():
+        raise HTTPException(status_code=404, detail="Embedded Signup no está configurado")
+
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant no encontrado")
+    if not _tenant_allows_meta_cloud(db, tenant):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="WhatsApp oficial no está habilitado para este negocio.",
+        )
+
+    session = get_or_create_session(db, tenant)
+    if (session.provider or "evolution") == "meta" and session.status == WhatsAppStatus.CONNECTED.value:
+        return _session_response(
+            session,
+            phone_lock=getattr(tenant, "whatsapp_phone_lock", None),
+            legacy_qr_allowed=_tenant_may_use_legacy_qr(db, tenant, session),
+        )
+    if session.status == WhatsAppStatus.CONNECTED.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Desvincula el WhatsApp actual antes de pasarlo a la API oficial.",
+        )
+
+    meta = dict(session.metadata_json or {})
+    meta["official_migration"] = True
+    session.metadata_json = meta
+    log_audit(
+        db,
+        tenant_id=tenant.id,
+        user_id=current.id,
+        action="whatsapp.migrate_official_started",
+        ip_address=request.client.host if request.client else None,
+    )
+    db.commit()
+    db.refresh(session)
+    return _session_response(
+        session,
+        phone_lock=getattr(tenant, "whatsapp_phone_lock", None),
+        legacy_qr_allowed=_tenant_may_use_legacy_qr(db, tenant, session),
+    )
 
 
 def _tenant_allows_meta_cloud(db: Session, tenant: Tenant) -> bool:
@@ -309,7 +465,7 @@ def connect_whatsapp_meta(
     if not _tenant_allows_meta_cloud(db, tenant):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="WhatsApp oficial (Meta) está en el plan Blindado. Pide a soporte activarlo o usa META_PILOT_BYPASS_PLAN en piloto.",
+            detail="WhatsApp oficial no está habilitado para este negocio.",
         )
 
     try:
@@ -362,6 +518,7 @@ def _reconnect_whatsapp(
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant no encontrado")
     _require_active_trial_or_plan(db, tenant)
+    _reject_new_qr_when_official_signup_is_on(db, tenant)
 
     try:
         session = reconnect_session(db, tenant, pairing_phone=pairing_phone)
@@ -442,7 +599,11 @@ def whatsapp_status(current: RequireViewer, db: Session = Depends(get_db)):
         ):
             ensure_whatsapp_sync_after_connect(tenant.id, force=True)
 
-    response = _session_response(session, phone_lock=getattr(tenant, "whatsapp_phone_lock", None))
+    response = _session_response(
+        session,
+        phone_lock=getattr(tenant, "whatsapp_phone_lock", None),
+        legacy_qr_allowed=_tenant_may_use_legacy_qr(db, tenant, session),
+    )
     if tenant.whatsapp_status == WhatsAppStatus.CONNECTED.value:
         from app.application.whatsapp.whatsapp_service import ensure_evolution_webhook
 
@@ -781,7 +942,10 @@ def reset_whatsapp_binding(
     db.commit()
     db.refresh(session)
     ensure_whatsapp_sync_after_connect(tenant.id, force=True)
-    return _session_response(session)
+    return _session_response(
+        session,
+        legacy_qr_allowed=_tenant_may_use_legacy_qr(db, tenant, session),
+    )
 
 
 @router.post("/disconnect", status_code=status.HTTP_204_NO_CONTENT)

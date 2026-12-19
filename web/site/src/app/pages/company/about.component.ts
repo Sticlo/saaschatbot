@@ -59,7 +59,7 @@ export class AboutComponent {
     },
     {
       title: 'Tus datos son tuyos',
-      text: 'No vendemos tu información ni la de tus clientes. Si cancelas tu cuenta, borramos tus datos en 30 días.',
+      text: 'Conectamos por la API oficial de WhatsApp. No vendemos tu información ni la de tus clientes. Si cancelas, borramos tus datos en 30 días.',
     },
   ];
 

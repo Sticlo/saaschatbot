@@ -55,6 +55,10 @@ export class LoginComponent implements OnInit {
     if (fromQuery && fromQuery.startsWith('/') && !fromQuery.startsWith('//')) {
       return fromQuery;
     }
+    const cycle = this.route.snapshot.queryParamMap.get('cycle');
+    if (cycle === 'mensual' || cycle === 'trimestral' || cycle === 'anual') {
+      return `/precios?cycle=${encodeURIComponent(cycle)}`;
+    }
     const plan = this.route.snapshot.queryParamMap.get('plan');
     if (plan) {
       return `/precios?plan=${encodeURIComponent(plan)}`;

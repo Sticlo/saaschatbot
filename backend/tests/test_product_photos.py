@@ -33,7 +33,7 @@ def test_prompt_marks_products_with_photos():
     block = products_prompt_block([suite, _product("Habitación doble")], selling=False)
     assert "| Suite presidencial | $450.000 | disponible | 📷 2 fotos" in block
     assert "pon su ref en photo_ref" in block
-    assert "Habitación doble | precio por confirmar | disponible\n" in block
+    assert "Habitación doble | SIN PRECIO — no cotizar / no ofrecer | disponible\n" in block
 
     without = products_prompt_block([_product("Habitación doble")], selling=False)
     assert "photo_ref" not in without
@@ -196,14 +196,14 @@ def test_ai_sends_the_product_photos(_sleep, mock_generate, mock_text, mock_imag
         assert _run(db, tenant, conv, msg) is True
         assert mock_text.call_args.kwargs["text"] == "¡Claro! Mira 👇"
         sent = [c.kwargs for c in mock_image.call_args_list]
-        assert [s["image_path"] for s in sent] == suite.photos
-        assert [s["caption"] for s in sent] == ["Suite presidencial — $450.000", ""]
+        assert [s["image_path"] for s in sent] == suite.photos[:1]
+        assert [s["caption"] for s in sent] == ["Suite presidencial — $450.000"]
         assert conv.interest_status == "interested"
 
         # Repetir enseguida no las vuelve a mandar.
         mock_generate.return_value = AiGeneratedReply(message="Ahí te las dejé 👆", photo_ref=product_ref(suite))
         assert _run(db, tenant, conv, msg) is True
-        assert mock_image.call_count == 2
+        assert mock_image.call_count == 1
 
         # Si el cliente las vuelve a pedir después de recibirlas, salen otra vez.
         again = Message(
@@ -219,7 +219,7 @@ def test_ai_sends_the_product_photos(_sleep, mock_generate, mock_text, mock_imag
         db.commit()
         mock_generate.return_value = AiGeneratedReply(message="¡Claro! Mira 👇", photo_ref=product_ref(suite))
         assert _run(db, tenant, conv, again) is True
-        assert mock_image.call_count == 4
+        assert mock_image.call_count == 2
 
 
 @requires_db

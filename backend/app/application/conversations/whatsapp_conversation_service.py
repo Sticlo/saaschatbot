@@ -138,6 +138,9 @@ def start_new_whatsapp_binding(
         clear_tenant_sync_state(tenant.id)
     except Exception:
         pass
+    # Celular distinto o vinculación desde cero: identidad nueva, para no mezclar chats viejos.
+    session.active_connection_id = None
+    session.connection_started_at = None
     connection_id = begin_whatsapp_connection(session, owner_jid=owner_jid)
     notify_conversations_cleared(tenant.id)
     log.info(
@@ -226,8 +229,15 @@ def _owner_user_part(jid: str) -> str:
 
 
 def whatsapp_link_released(session: WhatsAppSession) -> bool:
-    """El dueño desvinculó desde el panel: no hay sesión que restaurar sola."""
-    return session.active_connection_id is None and not session.bound_owner_jid
+    """El dueño desvinculó desde el panel: no hay sesión que restaurar sola.
+
+    Una caída deja el dueño vinculado para reconectar el mismo número. Desvincular lo suelta,
+    aunque se conserve la conexión lógica para no esconder los chats.
+    """
+    return (
+        session.status == WhatsAppStatus.DISCONNECTED.value
+        and not session.bound_owner_jid
+    )
 
 
 def should_ignore_stale_open_session(session: WhatsAppSession, tenant: Tenant, mapped_status: str) -> bool:

@@ -58,8 +58,8 @@ def test_tips_point_at_missing_alerts_photos_and_details():
 
     products = [_product(f"Torta de {s}") for s in ("chocolate", "vainilla", "limón", "fresa")]
     tips = sales_tips(answers={}, products=products, recipients=[], own_number=False, booking=False, tried=True)
-    assert _keys(tips) == ["alerts", "photos", "details"]
-    assert tips[1]["label"] == "4 productos sin foto"
+    assert _keys(tips) == ["photos", "details"]
+    assert tips[0]["label"] == "4 productos sin foto"
 
 
 @requires_db

@@ -6,15 +6,15 @@ import { CONTACT } from './contact';
  * de backend/app/application/auth/legal_consent_service.py.
  */
 export const LEGAL = {
-  version: '2026-12-03',
-  updatedLabel: '3 de diciembre de 2026',
+  version: '2026-12-18',
+  updatedLabel: '18 de diciembre de 2026',
   brand: 'Omitel',
   companyName: 'OMITEL',
   taxId: '1025523061-6',
   address: 'Calle 59 B Sur # 22 G - 19',
   city: 'Bogotá D.C.',
-  privacyEmail: 'privacidad@omitel.net',
-  supportEmail: 'soporte@omitel.net',
+  privacyEmail: 'kofix459@gmail.com',
+  supportEmail: 'kofix459@gmail.com',
   phoneDisplay: CONTACT.phoneDisplay,
   whatsappDisplay: CONTACT.whatsappDisplay,
   siteUrl: 'https://www.omitel.net',
