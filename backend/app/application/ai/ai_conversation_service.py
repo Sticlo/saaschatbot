@@ -202,7 +202,19 @@ def format_history(messages: list[Message], *, limit: Optional[int] = None) -> l
             body = f"(nota de voz) {msg.transcript.strip()}"
         elif msg.transcript:
             body = text_for_ai(msg).strip()
-        media_type = _detect_media_type_from_body(body)
+        # El PDF enviado queda como «📄 nombre.pdf», a veces copiado dentro de un texto.
+        # Si eso sigue en el historial, la IA lo repite y WhatsApp recibe el nombre, no el archivo.
+        from app.application.messaging.message_service import without_copied_file_marker
+
+        without_marker = without_copied_file_marker(body)
+        if without_marker != body:
+            if role == "assistant":
+                body = "(enviaste un documento)" + (f": {without_marker}" if without_marker else "")
+            else:
+                body = without_marker or "(envió un documento sin texto)"
+            media_type = None
+        else:
+            media_type = _detect_media_type_from_body(body)
         # Nunca dejar placeholders tipo [audio]/[image] en el historial: el modelo los
         # copia y WhatsApp termina recibiendo el texto literal "[audio]".
         if media_type:

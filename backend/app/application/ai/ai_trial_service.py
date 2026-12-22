@@ -15,7 +15,11 @@ from app.application.ai.ai_flow_service import get_flows, plan_flows, step_as_sh
 from app.application.ai.ai_answer_rules_service import answer_rules_block
 from app.application.ai.ai_knowledge_service import learned_answers_block
 from app.application.ai.ai_qualify_service import payment_methods_of
-from app.application.ai.ai_shortcut_service import attach_promised_media, without_internal_refs
+from app.application.ai.ai_shortcut_service import (
+    attach_promised_media,
+    without_copied_file_marker,
+    without_internal_refs,
+)
 from app.application.ai.ai_usage_service import check_daily_reply_quota
 from app.application.appointments.appointment_service import BOGOTA, collect_upcoming_free_slots, staff_label
 from app.application.billing.tenant_profile_service import get_or_create_tenant_profile
@@ -165,7 +169,10 @@ def try_reply(
     )
     reply = without_repeated_file(reply, plan, client_text)
 
-    result = TrialReply(reply=without_internal_refs(without_wait_promise(reply.message), products))
+    trial_text = without_copied_file_marker(without_internal_refs(without_wait_promise(reply.message), products))
+    if not trial_text and reply.shortcut_id:
+        trial_text = "Aquí te lo comparto."
+    result = TrialReply(reply=trial_text)
     flow = next((f for f in flows if f["id"] == reply.flow_id), None)
     if flow is not None:
         by_id = {str(s.get("id")): s for s in shortcuts}

@@ -162,6 +162,67 @@ def backup_problems(directory: Path, now: Optional[float] = None) -> list[str]:
     return problems
 
 
+# Avisar antes de que el kernel mate un proceso. El droplet tiene ~3,8 GiB.
+MEM_AVAILABLE_ALERT_KB = 250 * 1024
+SWAP_USED_ALERT_KB = 400 * 1024
+REDIS_MEMORY_ALERT_RATIO = 0.85
+
+
+def _read_meminfo_kb() -> dict[str, int]:
+    values: dict[str, int] = {}
+    try:
+        lines = Path("/proc/meminfo").read_text().splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        key, _, rest = line.partition(":")
+        number = rest.strip().split(" ", 1)[0]
+        if number.isdigit():
+            values[key] = int(number)
+    return values
+
+
+def memory_problems(meminfo_kb: dict[str, int], redis_info: dict) -> list[str]:
+    """Motivos para avisar por RAM, swap o Redis. Vacío si no hay lectura o todo va holgado."""
+    problems: list[str] = []
+    available = meminfo_kb.get("MemAvailable")
+    if available is not None and available < MEM_AVAILABLE_ALERT_KB:
+        problems.append(f"RAM libre: {available // 1024} MB (aviso bajo {MEM_AVAILABLE_ALERT_KB // 1024} MB).")
+    swap_total = meminfo_kb.get("SwapTotal")
+    swap_free = meminfo_kb.get("SwapFree")
+    if swap_total and swap_free is not None:
+        swap_used = max(0, swap_total - swap_free)
+        if swap_used > SWAP_USED_ALERT_KB:
+            problems.append(f"Swap en uso: {swap_used // 1024} MB (aviso sobre {SWAP_USED_ALERT_KB // 1024} MB).")
+    used = int(redis_info.get("used_memory") or 0)
+    ceiling = int(redis_info.get("maxmemory") or 0)
+    if ceiling <= 0 and used > 0:
+        problems.append(f"Redis sin tope de memoria (used_memory {used // (1024 * 1024)} MB, maxmemory 0).")
+    elif ceiling > 0 and used >= int(ceiling * REDIS_MEMORY_ALERT_RATIO):
+        problems.append(
+            f"Redis usa {used // (1024 * 1024)} MB de {ceiling // (1024 * 1024)} MB "
+            f"({REDIS_MEMORY_ALERT_RATIO:.0%} del tope)."
+        )
+    return problems
+
+
+def _check_memory() -> None:
+    redis_info: dict = {}
+    try:
+        redis_info = get_redis().info("memory")
+    except Exception:
+        log.warning("Watchdog no pudo leer la memoria de Redis", exc_info=True)
+    problems = memory_problems(_read_meminfo_kb(), redis_info)
+    if problems:
+        alert_dev(
+            "watchdog:memory",
+            "La memoria del servidor está justa",
+            "\n".join(problems) + "\nRevisa `free -m` y `docker stats` antes de un OOM kill.",
+            severity="critical",
+            throttle_seconds=INFRA_ALERT_THROTTLE_SECONDS,
+        )
+
+
 def _check_backups() -> None:
     if not settings.backup_status_dir:
         return
@@ -182,6 +243,10 @@ def run_checks() -> None:
         _check_backups()
     except Exception:
         log.warning("Watchdog no pudo revisar los respaldos", exc_info=True)
+    try:
+        _check_memory()
+    except Exception:
+        log.warning("Watchdog no pudo revisar la memoria", exc_info=True)
     if not redis_ping():
         alert_dev(
             "watchdog:redis",

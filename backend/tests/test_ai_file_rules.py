@@ -559,6 +559,103 @@ def test_abono_question_does_not_resend_service_pdf():
     assert wants_pdf.shortcut_id == "ae76"
 
 
+def test_resend_request_sends_the_real_pdf_not_its_file_name():
+    """Rino, Normely: pidió el PDF otra vez y la IA escribió «📄 portafolio.pdf» sin adjuntarlo."""
+    from app.application.ai.ai_shortcut_service import (
+        AiGeneratedReply,
+        attach_promised_media,
+        without_copied_file_marker,
+    )
+
+    portfolio = {
+        "id": "rev",
+        "label": "revelacion de genero",
+        "type": "document",
+        "file_path": "t/rev.pdf",
+        "file_name": "REVELACION DE GENERO PORTAFOLIO_compressed.pdf",
+        "already_sent": True,
+    }
+    copied = (
+        "Tranquila, Normely, aquí te lo vuelvo a enviar 😊\n\n"
+        "📄 REVELACION DE GENERO PORTAFOLIO_compressed.pdf\n\n"
+        "Cuando lo revises, mándame el pantallazo."
+    )
+    fixed = attach_promised_media(
+        AiGeneratedReply(message=copied),
+        client_text="Me lo pueden volver a enviar por favor se me borró",
+        products=[],
+        shortcuts=[portfolio],
+    )
+    assert fixed.shortcut_id == "rev"
+    cleaned = without_copied_file_marker(fixed.message)
+    assert "📄" not in cleaned
+    assert ".pdf" not in cleaned
+    assert "Tranquila, Normely" in cleaned
+
+    again = attach_promised_media(
+        AiGeneratedReply(message="Perdón, Normely. Ya te lo reenvío de nuevo."),
+        client_text="??",
+        products=[],
+        shortcuts=[portfolio],
+    )
+    assert again.shortcut_id == "rev"
+
+
+def test_resend_uses_the_last_pdf_of_any_chat_not_only_one_business(monkeypatch):
+    from app.application.ai import ai_shortcut_service as svc
+
+    shortcuts = [
+        {"id": "baby", "label": "baby shower", "type": "document", "file_name": "Baby Shower.pdf"},
+        {"id": "adult", "label": "adultos", "type": "document", "file_name": "Sonido y luces 2026.pdf"},
+    ]
+    monkeypatch.setattr(svc, "last_sent_document_name", lambda db, conversation_id: "Sonido y luces 2026.pdf")
+    monkeypatch.setattr(svc, "flow_document_shortcuts", lambda db, tenant_id: [])
+    assert (
+        svc.resolve_document_resend(
+            None,
+            tenant_id="t",
+            conversation_id="c",
+            client_text="me lo pueden volver a enviar",
+            shortcuts=shortcuts,
+        )
+        == "adult"
+    )
+    assert (
+        svc.resolve_document_resend(
+            None,
+            tenant_id="t",
+            conversation_id="c",
+            client_text="reenviame el de baby shower",
+            shortcuts=shortcuts,
+        )
+        == "baby"
+    )
+
+    monkeypatch.setattr(
+        svc,
+        "flow_document_shortcuts",
+        lambda db, tenant_id: [
+            {
+                "id": "flowdoc:assets/t/plan.pdf",
+                "type": "document",
+                "file_name": "PLAN HD FDS.pdf",
+                "label": "PLAN HD FDS.pdf",
+            }
+        ],
+    )
+    monkeypatch.setattr(svc, "last_sent_document_name", lambda db, conversation_id: "PLAN HD FDS.pdf")
+    assert (
+        svc.resolve_document_resend(
+            None,
+            tenant_id="t",
+            conversation_id="c",
+            client_text="no me llegó",
+            shortcuts=[],
+        )
+        == "flowdoc:assets/t/plan.pdf"
+    )
+
+
 def test_file_without_text_never_shows_json_to_the_client():
     from app.application.ai.ai_shortcut_service import ATTACHMENT_ONLY_TEXT, parse_ai_reply
 

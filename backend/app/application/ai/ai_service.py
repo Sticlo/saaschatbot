@@ -64,7 +64,11 @@ from app.application.ai.ai_shortcut_service import (
     AiGeneratedReply,
     OrderSummary,
     annotate_sent_shortcuts,
+    asks_to_resend,
     attach_promised_media,
+    resolve_document_resend,
+    flow_document_shortcuts,
+    without_copied_file_marker,
     send_reply_with_shortcut,
     wants_photos_again,
     without_internal_refs,
@@ -87,8 +91,11 @@ from app.application.billing.credit_service import (
     MULTIMODAL_CREDIT_COST,
     TEXT_CREDIT_COST,
     can_process_ai,
-    deduct_credits,
+    confirm_reserved_credits,
+    credit_reservation_open,
     handle_credits_exhausted,
+    refund_reserved_credits,
+    reserve_credits,
 )
 from app.application.billing.tenant_profile_service import get_or_create_tenant_profile
 from app.application.platform.incidents import record_incident
@@ -1351,17 +1358,19 @@ def _send_generated_reply(
                 return False
             except Exception:
                 pass
+        reason = str(exc).strip()[:220] or "WhatsApp rechazó el envío"
         record_incident(
             tenant.id,
             "system.ai_send_failed",
-            f"No se pudo enviar la respuesta de la IA a {_contact_label(conversation)}",
+            f"No se pudo enviar la respuesta de la IA a {_contact_label(conversation)}: {reason}",
             details={
                 "conversation_id": str(conversation.id),
-                "error": str(exc)[:300],
+                "error": reason,
                 "status_code": getattr(exc, "status_code", None),
             },
         )
-        _publish_ai_send_error(tenant, conversation.id)
+        _publish_ai_send_error(tenant, conversation.id, reason)
+        _email_owner_send_failure(db, tenant, conversation, reason)
         return False
     _clear_outage_state(message.id)
     return True
@@ -1852,18 +1861,35 @@ def _deliver_reply(
             log.warning("IA dijo que agendó con la agenda apagada; se pasa al equipo conv=%s", conversation.id)
             reply = replace(reply, message=BOOKING_HANDOFF_MESSAGE, book_slot=None, stage=STAGE_CLOSING)
 
+    client_turn = _turn_text(message)
+    sendable_files = shortcuts + flow_document_shortcuts(db, tenant.id)
     reply = attach_promised_media(
         reply,
-        client_text=_turn_text(message),
+        client_text=client_turn,
         products=products or [],
-        shortcuts=shortcuts,
+        shortcuts=sendable_files,
         recent=_recent_texts(db, conversation.id),
     )
+    if asks_to_resend(client_turn) and not reply.shortcut_id and not reply.photo_ref:
+        resent = resolve_document_resend(
+            db,
+            tenant_id=tenant.id,
+            conversation_id=conversation.id,
+            client_text=client_turn,
+            shortcuts=shortcuts,
+        )
+        if resent:
+            log.info("Cliente pidió reenviar el PDF; se adjunta conv=%s", conversation.id)
+            reply = replace(reply, shortcut_id=resent)
 
     # Solo cambia lo que lee el cliente: la etapa se decide con la promesa original (avisa al dueño).
-    outgoing = replace(reply, message=without_internal_refs(without_wait_promise(reply.message), products or []))
-    if outgoing.message != reply.message:
+    promised = without_wait_promise(reply.message)
+    if promised != reply.message:
         log.info("IA prometió responder en minutos; se quita la promesa conv=%s", conversation.id)
+    cleaned = without_copied_file_marker(without_internal_refs(promised, products or []))
+    if not cleaned and reply.shortcut_id:
+        cleaned = "Aquí te lo comparto."
+    outgoing = replace(reply, message=cleaned)
 
     if not _send_generated_reply(
         db, tenant=tenant, conversation=conversation, message=message, session=session, reply=outgoing
@@ -2160,16 +2186,48 @@ def _publish_quota_error(tenant: Tenant, conversation_id: uuid.UUID, err: str) -
     )
 
 
-def _publish_ai_send_error(tenant: Tenant, conversation_id: uuid.UUID) -> None:
-    """Al dueño solo lo que él puede resolver; el detalle técnico va al dev por alerta."""
+def _publish_ai_send_error(tenant: Tenant, conversation_id: uuid.UUID, reason: str) -> None:
     publish_panel_event(
         tenant.id,
         {
             "type": "ai.error",
             "conversation_id": str(conversation_id),
-            "error": "No pudimos enviar la respuesta automática. Revisa que tu WhatsApp siga vinculado.",
+            "error": f"No se pudo enviar la respuesta automática: {reason}"[:300],
         },
     )
+
+
+def _email_owner_send_failure(db: Session, tenant: Tenant, conversation: Conversation, reason: str) -> None:
+    """El dueño puede no tener el panel abierto: el motivo real también sale por correo."""
+    from app.application.billing.credit_service import _tenant_owner
+    from app.infrastructure.cache.redis_client import get_redis
+    from app.infrastructure.email.email_service import send_billing_email
+
+    try:
+        if not get_redis().set(f"ai:sendfail-mail:{tenant.id}:{conversation.id}", "1", nx=True, ex=3600):
+            return
+    except Exception:
+        log.debug("No se pudo limitar el correo de fallo de envío", exc_info=True)
+    owner = _tenant_owner(db, tenant.id)
+    if owner is None or not owner.email:
+        return
+    contact = _contact_label(conversation)
+    try:
+        send_billing_email(
+            to_email=owner.email,
+            subject=f"Omitel no pudo enviar una respuesta a {contact}",
+            title="WhatsApp no entregó la respuesta automática",
+            paragraphs=[
+                f"El chat con {contact} se quedó sin la respuesta de la IA.",
+                f"Motivo: {reason}",
+                "Revisa la vinculación de WhatsApp. El chat sigue en el panel para que respondas tú.",
+            ],
+            cta_label="Abrir el panel",
+            cta_url=settings.panel_base_url,
+            footer="Omitel · Aviso de envío de WhatsApp.",
+        )
+    except Exception:
+        log.warning("No se pudo avisar por correo el fallo de envío tenant=%s", tenant.id, exc_info=True)
 
 
 def _run_classification(
@@ -2380,13 +2438,7 @@ def _process_qualify(
         products=products,
     )
     if delivered:
-        deduct_credits(
-            db,
-            tenant_id=tenant.id,
-            amount=MULTIMODAL_CREDIT_COST if used_gemini else TEXT_CREDIT_COST,
-            description="Audio/Imagen Gemini" if used_gemini else "Respuesta texto DeepSeek",
-            commit=True,
-        )
+        confirm_reserved_credits(str(message.id))
     return delivered
 
 
@@ -2500,14 +2552,49 @@ def _process_full_reply(
         products=products,
     )
     if delivered:
-        deduct_credits(
-            db,
-            tenant_id=tenant.id,
-            amount=MULTIMODAL_CREDIT_COST if used_gemini else TEXT_CREDIT_COST,
-            description="Audio/Imagen Gemini" if used_gemini else "Respuesta texto DeepSeek",
-            commit=True,
-        )
+        confirm_reserved_credits(str(message.id))
     return delivered
+
+
+def _reserve_ai_credits(
+    db: Session,
+    *,
+    tenant: Tenant,
+    conversation: Conversation,
+    reservation_key: str,
+    amount: int,
+    description: str,
+) -> bool:
+    check = reserve_credits(
+        db,
+        tenant_id=tenant.id,
+        amount=amount,
+        description=description,
+        reservation_key=reservation_key,
+    )
+    if check.allowed:
+        return True
+    handle_credits_exhausted(
+        db,
+        tenant=tenant,
+        conversation=conversation,
+        reason=check.reason or "Sin créditos de IA disponibles",
+    )
+    return False
+
+
+def _settle_ai_credits(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+) -> None:
+    message = db.query(Message).filter(Message.id == message_id, Message.tenant_id == tenant_id).first()
+    if message is not None and _already_answered(db, conversation_id, message):
+        confirm_reserved_credits(str(message_id))
+        return
+    refund_reserved_credits(db, tenant_id=tenant_id, reservation_key=str(message_id))
 
 
 def process_ai_reply(
@@ -2517,7 +2604,39 @@ def process_ai_reply(
     conversation_id: uuid.UUID,
     message_id: uuid.UUID,
 ) -> bool:
+    """Procesa un job de IA y devuelve el crédito si la respuesta no salió."""
+    hold_for_pause = False
+    try:
+        result, hold_for_pause = _process_ai_reply_job(
+            db,
+            tenant_id=tenant_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        )
+        return result
+    finally:
+        if not hold_for_pause:
+            try:
+                _settle_ai_credits(
+                    db,
+                    tenant_id=tenant_id,
+                    conversation_id=conversation_id,
+                    message_id=message_id,
+                )
+            except Exception:
+                db.rollback()
+                log.exception("No se pudo cerrar la reserva de crédito msg=%s", message_id)
+
+
+def _process_ai_reply_job(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+) -> tuple[bool, bool]:
     """Procesa un job de IA: clasificar y/o responder según ai_mode del negocio."""
+    pause = False
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
     conversation = (
         db.query(Conversation)
@@ -2542,10 +2661,10 @@ def process_ai_reply(
                 conversation_id,
                 message_id,
             )
-        return True
+        return True, pause
 
     if message.direction != MessageDirection.IN.value:
-        return True
+        return True, pause
 
     def is_target() -> bool:
         return _is_latest_inbound(db, conversation_id, message_id) or _is_textless_opening(
@@ -2555,12 +2674,12 @@ def process_ai_reply(
     if not should_ai_respond(tenant, conversation):
         reason = ai_block_reason(tenant, conversation) or "desconocido"
         log.info("IA skip conv=%s: %s", conversation_id, reason)
-        return True
+        return True, pause
 
     # Freno de seguridad de créditos ANTES de invocar Gemini (audio/imagen), clasificadores o DeepSeek.
     # Un audio sin transcripción no puede saltarse este freno: el chat igual pasa a atención humana.
     credit_check = can_process_ai(db, tenant)
-    if not credit_check.allowed:
+    if not credit_check.allowed and not credit_reservation_open(str(message_id)):
         log.warning("IA bloqueada por saldo tenant=%s conv=%s: %s", tenant_id, conversation_id, credit_check.reason)
         handle_credits_exhausted(
             db,
@@ -2568,11 +2687,11 @@ def process_ai_reply(
             conversation=conversation,
             reason=credit_check.reason or "Sin créditos de IA disponibles",
         )
-        return True
+        return True, pause
 
     if not is_target():
         log.debug("IA skip: hay mensaje más reciente conv=%s", conversation_id)
-        return True
+        return True, pause
     opening = _is_textless_opening(db, conversation_id, message)
 
     # Chat «nuevo» en Omitel: el asesor pudo llevar la venta en el celular y el historial
@@ -2589,14 +2708,26 @@ def process_ai_reply(
             log.exception("No se pudo hidratar historial WA conv=%s", conversation_id)
 
     if _owner_took_over(db, tenant=tenant, conversation=conversation):
-        return True
+        return True, pause
     if not should_ai_respond(tenant, conversation):
-        return True
+        return True, pause
 
     # «¿Qué diferencia hay?» tras dos pantallazos seguidos: los jobs de las imágenes se saltan
     # porque ya llegó otro mensaje, así que se describe todo lo que el cliente mandó en este turno.
+    turn = _client_turn(db, message)
+    if any(can_transcribe(item) for item in turn):
+        if not _reserve_ai_credits(
+            db,
+            tenant=tenant,
+            conversation=conversation,
+            reservation_key=str(message_id),
+            amount=MULTIMODAL_CREDIT_COST,
+            description="Audio/Imagen Gemini",
+        ):
+            return True, pause
+
     used_gemini = False
-    for item in _client_turn(db, message):
+    for item in turn:
         if can_transcribe(item):
             res = ensure_transcript(db, tenant=tenant, conversation=conversation, message=item)
             if res is not None and res != "":
@@ -2608,15 +2739,15 @@ def process_ai_reply(
     profile = get_or_create_tenant_profile(db, tenant_id)
     classify_mode = is_classify_only(profile)
     if classify_mode and opening:
-        return True
+        return True, pause
 
     if not opening and not is_respondable_text(text_for_ai(message)):
         if not classify_mode and (is_voice_note(message) or is_image(message)):
             return _handle_unreadable_media(
                 db, tenant=tenant, conversation=conversation, message=message, session=session
-            )
-        log.info("IA skip conv=%s: mensaje no respondible (%r)", conversation_id, message.body[:80])
-        return True
+            ), pause
+        log.info("IA skip conv=%s: mensaje no respondible msg=%s", conversation_id, message.id)
+        return True, pause
 
     holding_id = _holding_message_id(message_id)
 
@@ -2624,7 +2755,7 @@ def process_ai_reply(
         db, conversation_id, message, ignore_message_id=holding_id
     ):
         log.info("IA skip conv=%s: ya respondida msg=%s", conversation_id, message_id)
-        return True
+        return True, pause
 
     if classify_mode:
         time.sleep(settings.ai_classify_delay_seconds)
@@ -2636,14 +2767,14 @@ def process_ai_reply(
             from app.application.ai.ai_queue_service import schedule_ai_retry
 
             schedule_ai_retry(tenant_id, conversation_id, message_id, delay_seconds=wait)
-            return True
+            return True, True
 
     db.refresh(conversation)
     db.refresh(tenant)
     if not should_ai_respond(tenant, conversation):
-        return True
+        return True, pause
     credit_check = can_process_ai(db, tenant)
-    if not credit_check.allowed:
+    if not credit_check.allowed and not credit_reservation_open(str(message_id)):
         log.warning("IA bloqueada por saldo tras pausa tenant=%s conv=%s", tenant_id, conversation_id)
         handle_credits_exhausted(
             db,
@@ -2651,19 +2782,30 @@ def process_ai_reply(
             conversation=conversation,
             reason=credit_check.reason or "Sin créditos de IA disponibles",
         )
-        return True
+        return True, pause
     if _owner_took_over(db, tenant=tenant, conversation=conversation):
-        return True
+        return True, pause
     if not classify_mode and _step_aside_from_personal_chat(db, tenant=tenant, conversation=conversation):
-        return True
+        return True, pause
     if not classify_mode and _skip_like_a_person(db, tenant=tenant, conversation=conversation, message=message):
-        return True
+        return True, pause
     if not is_target():
-        return True
+        return True, pause
     if not classify_mode and _already_answered(
         db, conversation_id, message, ignore_message_id=holding_id
     ):
-        return True
+        return True, pause
+
+    cost = MULTIMODAL_CREDIT_COST if used_gemini else TEXT_CREDIT_COST
+    if not _reserve_ai_credits(
+        db,
+        tenant=tenant,
+        conversation=conversation,
+        reservation_key=str(message_id),
+        amount=cost,
+        description="Audio/Imagen Gemini" if used_gemini else "Respuesta texto DeepSeek",
+    ):
+        return True, pause
 
     if classify_mode:
         return _process_classify_only(
@@ -2673,7 +2815,7 @@ def process_ai_reply(
             message=message,
             session=session,
             profile=profile,
-        )
+        ), pause
 
     # Un sticker de saludo no se clasifica (saldría «ruido»): se contesta como un «hola».
     greeting = {"category": "duda", "reason": "saludo sin texto"} if opening else None
@@ -2688,7 +2830,7 @@ def process_ai_reply(
             profile=profile,
             classification=greeting,
             used_gemini=used_gemini,
-        )
+        ), pause
 
     classification = greeting or _run_classification(
         db,
@@ -2698,7 +2840,7 @@ def process_ai_reply(
         profile=profile,
     )
     if classification is None:
-        return True
+        return True, pause
 
     log.info(
         "IA classify tenant=%s conv=%s category=%s mode=%s",
@@ -2717,4 +2859,4 @@ def process_ai_reply(
         profile=profile,
         classification=classification,
         used_gemini=used_gemini,
-    )
+    ), pause

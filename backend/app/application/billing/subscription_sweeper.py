@@ -33,6 +33,12 @@ def _loop() -> None:
                 log.info("Suscripciones vencidas marcadas: %s", expired)
             if any(credits_sweep.values()):
                 log.info("Ciclos de créditos procesados: %s", credits_sweep)
+            from app.application.privacy.retention_service import anonymize_closed_accounts, purge_expired_chat_media
+
+            purged = purge_expired_chat_media()
+            closed = anonymize_closed_accounts(db)
+            if purged or closed:
+                log.info("Retención: media purgada=%s cuentas cerradas=%s", purged, closed)
         except Exception:
             log.exception("Error revisando suscripciones vencidas")
         try:

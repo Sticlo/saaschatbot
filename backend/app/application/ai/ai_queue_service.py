@@ -207,14 +207,19 @@ def enqueue_ai_reply_ids(
             if owns_session:
                 db.commit()
             return False
-        if not allow_stale:
-            from app.domain.entities import Message
+        from app.domain.entities import Message
+        from app.application.ai.ai_service import _already_answered
 
-            created_at = (
-                db.query(Message.created_at)
-                .filter(Message.id == message_id, Message.tenant_id == tenant_id)
-                .scalar()
-            )
+        inbound = (
+            db.query(Message)
+            .filter(Message.id == message_id, Message.tenant_id == tenant_id)
+            .first()
+        )
+        if inbound is not None and _already_answered(db, conversation_id, inbound):
+            log.info("IA no encolada conv=%s: el mensaje ya tuvo respuesta msg=%s", conversation_id, message_id)
+            return False
+        if not allow_stale:
+            created_at = inbound.created_at if inbound is not None else None
             if not is_fresh_for_ai(created_at):
                 log.info(
                     "IA no encolada conv=%s: mensaje de hace más de %s min",

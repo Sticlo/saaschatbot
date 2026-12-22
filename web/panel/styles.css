@@ -86,12 +86,12 @@
   --switch-off: #d5d9e1;
   --elev-float: 0 0 0 1px rgba(29, 30, 32, 0.06), 0 18px 48px -10px rgba(29, 30, 32, 0.22), 0 4px 12px rgba(29, 30, 32, 0.06);
   --float-bg: rgba(255, 255, 255, 0.94);
-  --accent: #ff6b00;
-  --accent-hover: #e85f00;
+  --accent: #b34700;
+  --accent-hover: #9a3b00;
   --danger-text: #c62828;
   --info: #2f6fde;
   --inbound: #ffffff;
-  --outbound: #ff6b00;
+  --outbound: #b34700;
   --outbound-text: #ffffff;
   --danger: #d93025;
   --warning: #e65100;
@@ -120,16 +120,16 @@
   --quota-badge-border: #ffb380;
   --quota-badge-text: #c44f00;
   --wa-preview-bg: #eef1f7;
-  --wa-bubble-bg: #ff6b00;
+  --wa-bubble-bg: #b34700;
   --wa-bubble-text: #ffffff;
   --wa-btn-bg: #ffffff;
   --wa-btn-border: #e4e6ef;
-  --wa-btn-text: #ff6b00;
+  --wa-btn-text: #b34700;
   --inbound-border: 1px solid var(--border);
   --shadow: 0 8px 24px rgba(29, 30, 32, 0.07);
   --field-bg: #ffffff;
   --field-border: #e4e6ef;
-  --field-focus-border: #ff6b00;
+  --field-focus-border: #b34700;
   --field-focus-bg: #ffffff;
   --placeholder: #9aa0ae;
   --panel-card-bg: #ffffff;
@@ -703,6 +703,7 @@ textarea { resize: vertical; min-height: 44px; }
 }
 
 .conversation-item:hover { background: var(--surface2); }
+.conversation-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .conversation-item.active { background: var(--surface2); border-left: 3px solid var(--accent); }
 
 .conversation-item.sync-status {
@@ -4131,13 +4132,13 @@ a.btn#confirm-link { display: inline-flex; align-items: center; justify-content:
 .meta-template-form textarea { resize: vertical; min-height: 6rem; }
 .meta-template-form input:focus,
 .meta-template-form select:focus,
-.meta-template-form textarea:focus { outline: none; border-color: #ff6b00; }
+.meta-template-form textarea:focus { outline: none; border-color: var(--accent); }
 .meta-template-form select option { background: var(--surface); color: var(--text); }
 .meta-template-form #mt-result { font-size: 0.9rem; color: var(--muted); }
 .meta-template-form #mt-error { font-size: 0.9rem; color: var(--danger); }
 .meta-template-actions { display: flex; gap: 0.6rem; margin-top: 0.4rem; }
 .meta-template-actions .btn { width: auto; flex: 1; padding: 0.65rem 1rem; }
-.meta-template-form .btn.primary { background: #ff6b00; color: #fff; }
+.meta-template-form .btn.primary { background: var(--accent); color: #fff; }
 .meta-template-form .btn.primary:hover { background: #e85f00; }
 .meta-template-form .btn.ghost { color: var(--text); }
 
@@ -4292,7 +4293,12 @@ a.btn#confirm-link { display: inline-flex; align-items: center; justify-content:
   .topbar:has(#wa-connect-btn:not(.hidden)) #wa-status,
   #panel-view:has(#empty-chat:not(.hidden) #wa-setup:not(.hidden)) #wa-connect-btn { display: none; }
   #panel-view:has(#empty-chat:not(.hidden) #wa-setup:not(.hidden)) #wa-status:not(.wa-disconnected) { display: inline-block; }
-  .topbar-actions .plan-status-bar { display: none; }
+  .topbar-actions .plan-status-bar {
+    display: flex;
+    order: 10;
+    width: 100%;
+    max-width: none;
+  }
 
   .ai-alert-banner {
     padding: 0.5rem 0.85rem;
@@ -4313,7 +4319,9 @@ a.btn#confirm-link { display: inline-flex; align-items: center; justify-content:
   .layout:has(#empty-chat:not(.hidden) #wa-setup:not(.hidden)) .chat-area,
   .layout:has(.chat-area:not(.ai-setup-mode, .appointments-mode) > #active-chat:not(.hidden)) .chat-area { display: flex; }
   .layout:has(.chat-area:not(.ai-setup-mode, .appointments-mode) > #active-chat:not(.hidden)) .sidebar,
-  #panel-view:has(.chat-area:not(.ai-setup-mode, .appointments-mode) > #active-chat:not(.hidden)) :is(.topbar, .ai-alert-banner) { display: none; }
+  #panel-view:has(.chat-area:not(.ai-setup-mode, .appointments-mode) > #active-chat:not(.hidden)) .ai-alert-banner { display: none; }
+  #panel-view:has(.chat-area:not(.ai-setup-mode, .appointments-mode) > #active-chat:not(.hidden)) .topbar-left,
+  #panel-view:has(.chat-area:not(.ai-setup-mode, .appointments-mode) > #active-chat:not(.hidden)) .topbar-right { display: none; }
 
 
   .sidebar-mode-tabs {
@@ -4535,7 +4543,10 @@ body.tour-on .ai-ready-banner { display: none; }
 }
 .topbar-actions .plan-status-label { white-space: nowrap; }
 @media (max-width: 1100px) {
-  .topbar-actions .plan-status-label { display: none; }
+  .topbar-actions .plan-status-label {
+    display: inline;
+    white-space: normal;
+  }
 }
 
 .ai-switch {

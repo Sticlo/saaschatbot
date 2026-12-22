@@ -1,8 +1,8 @@
 """Texto IA resiliente: DeepSeek, un reintento si el fallo es pasajero y luego Gemini de respaldo.
 
+Si DeepSeek cae, el texto sale por Gemini. Si ambos fallan, se registra el error real del proveedor.
 El cliente final no se entera de qué proveedor respondió; el dev recibe aviso si DeepSeek falla.
 """
-
 from __future__ import annotations
 
 import logging
@@ -14,6 +14,9 @@ from app.infrastructure.ai import deepseek_client, gemini_client
 from app.infrastructure.ai.deepseek_client import DeepSeekError
 
 log = logging.getLogger(__name__)
+
+TEXT_FALLBACK = "deepseek_retry_then_gemini"
+_HEALTH_KEY = "ai:provider:health"
 
 RETRY_DELAY_SECONDS = 1.5
 FLAKY_WINDOW_SECONDS = 300
@@ -28,6 +31,33 @@ class AiUnavailableError(DeepSeekError):
 
 def is_configured() -> bool:
     return deepseek_client.is_configured() or gemini_client.is_configured()
+
+
+def _remember_provider(ok: bool, error: Optional[str] = None) -> None:
+    try:
+        from app.infrastructure.cache.redis_client import get_redis
+
+        payload = "ok" if ok else f"error:{(error or 'proveedor IA sin respuesta')[:240]}"
+        get_redis().set(_HEALTH_KEY, payload, ex=30 * 60)
+    except Exception:
+        log.debug("No se pudo guardar la salud del proveedor IA", exc_info=True)
+
+
+def provider_health() -> tuple[bool, Optional[str]]:
+    """Último resultado real. Sin registro reciente se asume sano si hay alguna llave."""
+    try:
+        from app.infrastructure.cache.redis_client import get_redis
+
+        raw = get_redis().get(_HEALTH_KEY)
+    except Exception:
+        raw = None
+    if isinstance(raw, bytes):
+        raw = raw.decode()
+    if not raw or raw == "ok":
+        return True, None
+    if str(raw).startswith("error:"):
+        return False, str(raw)[6:] or "El proveedor de IA no respondió"
+    return True, None
 
 
 def _is_retryable(exc: DeepSeekError) -> bool:
@@ -102,13 +132,15 @@ def chat_completion(
     if deepseek_client.is_configured():
         for attempt in (1, 2):
             try:
-                return deepseek_client.chat_completion(
+                text = deepseek_client.chat_completion(
                     messages,
                     model=model,
                     temperature=temperature,
                     max_tokens=max_tokens,
                     timeout=effective_timeout,
                 )
+                _remember_provider(True)
+                return text
             except DeepSeekError as exc:
                 log.warning("DeepSeek falló (intento %s): %s", attempt, exc)
                 if attempt == 1 and _is_retryable(exc):
@@ -134,6 +166,7 @@ def chat_completion(
                     timeout=effective_timeout,
                 )
                 log.info("Respuesta IA servida por Gemini (respaldo)")
+                _remember_provider(True)
                 return text
             except gemini_client.GeminiError as exc:
                 last_gemini = exc
@@ -156,4 +189,5 @@ def chat_completion(
         severity="critical",
         throttle_seconds=600,
     )
+    _remember_provider(False, detail)
     raise AiUnavailableError(detail)

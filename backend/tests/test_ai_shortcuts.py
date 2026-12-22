@@ -106,6 +106,8 @@ def test_question_marks_and_did_not_arrive_mean_resend():
     assert asks_to_resend("???")
     assert asks_to_resend("no me llegó nada")
     assert asks_to_resend("mándalo de nuevo porfa")
+    assert asks_to_resend("Me lo pueden volver a enviar por favor se me borró")
+    assert asks_to_resend("No me llega nada")
     assert not asks_to_resend("¿Cuánto vale el corte?")
     assert is_reaction_only("???") is False
     assert is_reaction_only("👍") is True

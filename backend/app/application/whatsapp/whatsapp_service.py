@@ -1397,6 +1397,18 @@ def send_text_message(
     from app.application.messaging.message_service import extract_whatsapp_message_id
 
     is_bot = source == MessageSource.BOT.value
+    if is_bot and not verbatim:
+        from app.application.messaging.message_service import without_copied_file_marker
+
+        cleaned = without_copied_file_marker(text)
+        if cleaned != (text or "").strip():
+            log.warning(
+                "IA intentó mandar el nombre de un archivo como texto conv=%s",
+                conversation.id,
+            )
+        text = cleaned
+        if not text:
+            raise EvolutionAPIError("La IA no adjuntó el archivo; no se envía solo el nombre.")
     if is_bot:
         mark_customer_messages_read(db, session=session, conversation=conversation)
     parts = split_for_whatsapp(text) if is_bot and not verbatim else [text]

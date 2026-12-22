@@ -242,12 +242,25 @@ def generate_followup(tenant: Tenant, conversation: Conversation, history: list[
 
 
 def send_followup(db: Session, tenant: Tenant, conversation: Conversation, now: datetime) -> bool:
-    from app.application.billing.credit_service import TEXT_CREDIT_COST, can_process_ai, deduct_credits
+    from app.application.billing.credit_service import (
+        TEXT_CREDIT_COST,
+        confirm_reserved_credits,
+        refund_reserved_credits,
+        reserve_credits,
+    )
     from app.application.whatsapp.whatsapp_service import send_text_message
 
-    if not can_process_ai(db, tenant).allowed:
-        return False
+    reservation_key = f"followup:{conversation.id}:{now.date().isoformat()}"
     if not get_redis().set(f"ai:followup:{conversation.id}", "1", nx=True, ex=LOCK_TTL_SECONDS):
+        return False
+    reserved = reserve_credits(
+        db,
+        tenant_id=tenant.id,
+        amount=TEXT_CREDIT_COST,
+        description="Seguimiento IA DeepSeek",
+        reservation_key=reservation_key,
+    )
+    if not reserved.allowed:
         return False
     history = (
         db.query(Message)
@@ -259,23 +272,22 @@ def send_followup(db: Session, tenant: Tenant, conversation: Conversation, now: 
     conversation.followup_sent_at = now
     if text is None:
         db.commit()
+        refund_reserved_credits(db, tenant_id=tenant.id, reservation_key=reservation_key)
         log.info("Seguimiento omitido: la conversación ya terminó conv=%s", conversation.id)
         return False
-    send_text_message(
-        db,
-        tenant=tenant,
-        session=tenant.whatsapp_session,
-        conversation=conversation,
-        text=text,
-        source=MessageSource.BOT.value,
-    )
-    deduct_credits(
-        db,
-        tenant_id=tenant.id,
-        amount=TEXT_CREDIT_COST,
-        description="Seguimiento IA DeepSeek",
-        commit=True,
-    )
+    try:
+        send_text_message(
+            db,
+            tenant=tenant,
+            session=tenant.whatsapp_session,
+            conversation=conversation,
+            text=text,
+            source=MessageSource.BOT.value,
+        )
+    except Exception:
+        refund_reserved_credits(db, tenant_id=tenant.id, reservation_key=reservation_key)
+        raise
+    confirm_reserved_credits(reservation_key)
     try:
         _count_sent(tenant.id, now)
     except Exception:

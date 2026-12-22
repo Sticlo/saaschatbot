@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from app.shared.core.deps import RequireAgent, RequireViewer
+from app.shared.core.deps import RequireAgent, RequireOwner, RequireViewer
 from app.shared.core.phone import is_owner_display_name, is_owner_jid, is_lid_placeholder, is_placeholder_contact_name, is_valid_whatsapp_phone, normalize_phone
 from app.config import settings
 from app.infrastructure.persistence.database import get_db
@@ -1112,6 +1112,29 @@ def update_conversation_assignee(
     db.refresh(conversation)
     publish_conversation_updated(current.tenant_id, conversation)
     return _conversation_api_response(db, current.tenant_id, conversation)
+
+
+@router.delete("/{conversation_id}", status_code=204)
+def delete_conversation(
+    conversation_id: uuid.UUID,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    """Borra el chat y los datos de ese contacto solo dentro del negocio del dueño."""
+    from app.application.privacy.retention_service import delete_conversation_data
+
+    deleted = delete_conversation_data(db, tenant_id=current.tenant_id, conversation_id=conversation_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Conversación no encontrada")
+    log_audit(
+        db,
+        tenant_id=current.tenant_id,
+        user_id=current.id,
+        action="conversation.deleted",
+        message=str(conversation_id),
+    )
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/{conversation_id}/ai/trigger", status_code=202)

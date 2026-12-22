@@ -53,6 +53,8 @@ cliente lo pide otra vez de forma explícita (por ejemplo "mándamelo de nuevo")
   servicio en esa respuesta. El PDF solo si pide explícitamente catálogo, portafolio, PDF u opciones.
 - Si en message dices que envías, compartes o pasas algo ("te lo envío", "aquí tienes el menú"),
   pon su shortcut_id en esa misma respuesta. Nunca prometas un envío sin shortcut_id.
+- El PDF se adjunta con shortcut_id. No escribas el nombre del archivo ni el signo 📄 en message:
+  eso no manda el documento, solo un texto que el cliente no puede abrir.
 - Usa solo shortcut_id de la lista de arriba. No inventes ids.
 - No repitas en message el contenido completo del atajo; el atajo se envía aparte.
 - Si ningún atajo aplica, shortcut_id debe ser null.
@@ -357,9 +359,9 @@ def _plain(text: str) -> str:
 
 
 _PROMISE_RE = re.compile(
-    r"\b(?:te\s+(?:lo|la|los|las)\s+(?:envio|mando|comparto|paso|dejo|adjunto)"
-    r"|te\s+(?:envio|mando|comparto|paso|dejo|adjunto)\s+(?:el|la|los|las|nuestr[oa]s?|mi|una|un)\b"
-    r"|te\s+(?:envio|mando|comparto|adjunto)(?=\s*(?:$|[.!,]|por\s+aqui|ahora|ya\b|enseguida|de\s+una))"
+    r"\b(?:te\s+(?:lo|la|los|las)\s+(?:reenvio|vuelvo\s+a\s+(?:enviar|mandar)|envio|mando|comparto|paso|dejo|adjunto)"
+    r"|te\s+(?:reenvio|envio|mando|comparto|paso|dejo|adjunto)\s+(?:el|la|los|las|nuestr[oa]s?|mi|una|un)\b"
+    r"|te\s+(?:reenvio|envio|mando|comparto|adjunto)(?=\s*(?:$|[.!,]|por\s+aqui|ahora|ya\b|enseguida|de\s+una|de\s+nuevo))"
     r"|aqui\s+(?:tienes|te\s+va|va|esta)"
     r"|ahi\s+(?:te\s+va|va|tienes))"
 )
@@ -369,9 +371,11 @@ _FILE_WORDS = (
 )
 # Sin estas palabras, «aquí tienes» o «te paso» puede ser un precio escrito y no un archivo.
 _STRICT_FILE_WORDS = ("pdf", "archivo", "documento", "catalogo", "portafolio", "brochure", "carta", "menu")
-_SEND_VERB_RE = re.compile(r"envio|mando|comparto|paso|adjunto|dejo")
+_SEND_VERB_RE = re.compile(r"reenvio|envio|mando|comparto|paso|adjunto|dejo|vuelvo\s+a\s+(?:enviar|mandar)")
 _RESEND_RE = re.compile(
     r"no\s+(?:me\s+)?(?:ha\s+)?(?:lleg|aparec|veo|carg|abr|sale)|de\s+nuevo|otra\s+vez|reenv|nuevamente"
+    r"|volver\s+a\s+(?:enviar|mandar)|vuelv[ea]\s+a\s+(?:enviar|mandar)"
+    r"|se\s+me\s+borr|no\s+(?:lo|la)\s+encuentro|no\s+me\s+aparece"
     r"|^[\s?¿!.]*\?[\s?¿!.]*$"
 )
 
@@ -1078,10 +1082,23 @@ def attach_promised_media(
         if asks_reservation_admin(client_text):
             # No inferir PDF de «animación» solo porque el texto habla del paquete al explicar el abono.
             return reply
+        named_file = shortcut_named_by_file(reply.message, shortcuts)
+        if named_file:
+            log.info("IA escribió el nombre del archivo sin adjuntarlo; se adjunta")
+            return replace(reply, shortcut_id=named_file)
         promised = infer_promised_shortcut(reply.message, client_text, shortcuts)
         if promised:
             log.info("IA prometió un atajo sin adjuntarlo; se adjunta")
             return replace(reply, shortcut_id=promised)
+        if asks_to_resend(client_text):
+            sent_docs = [
+                s
+                for s in shortcuts
+                if s.get("already_sent") and s.get("type") == "document" and s.get("id")
+            ]
+            if len(sent_docs) == 1:
+                log.info("Cliente pidió reenviar el PDF; se adjunta el que ya tenía")
+                return replace(reply, shortcut_id=str(sent_docs[0]["id"]))
         choices = unfulfilled_file_choices(reply.message, client_text, shortcuts)
         if choices:
             log.info("IA prometió un archivo sin decir cuál; se pregunta")
@@ -1092,6 +1109,115 @@ def attach_promised_media(
 def asks_to_resend(client_text: str) -> bool:
     """«No me llegó», «mándamelo de nuevo», «???»: el cliente no tiene lo que le prometimos."""
     return bool(_RESEND_RE.search(_plain(client_text)))
+
+
+def without_copied_file_marker(message: str) -> str:
+    from app.application.messaging.message_service import without_copied_file_marker as _strip
+
+    return _strip(message)
+
+
+def shortcut_named_by_file(message: str, shortcuts: list[dict]) -> Optional[str]:
+    """Si el texto trae el nombre exacto de un PDF del negocio, ese es el archivo a enviar."""
+    plain = _plain(message)
+    if not plain:
+        return None
+    hits = []
+    for shortcut in shortcuts:
+        if shortcut.get("type") not in ATTACHMENT_TYPES or not shortcut.get("id"):
+            continue
+        file_name = _plain(str(shortcut.get("file_name") or ""))
+        if file_name and len(file_name) >= 8 and file_name in plain:
+            hits.append(shortcut)
+    if len(hits) == 1:
+        return str(hits[0]["id"])
+    return None
+
+
+FLOW_DOC_PREFIX = "flowdoc:"
+
+
+def flow_document_shortcuts(db: Session, tenant_id) -> list[dict]:
+    """PDFs que el negocio subió directo a un flujo, no como atajo."""
+    from app.application.ai.ai_flow_service import get_flows
+
+    prefix = f"assets/{tenant_id}/"
+    found: list[dict] = []
+    seen: set[str] = set()
+    for flow in get_flows(db, tenant_id):
+        for step in flow.get("steps") or []:
+            if not isinstance(step, dict) or step.get("type") != "document":
+                continue
+            path = str(step.get("path") or "")
+            if not path.startswith(prefix) or path in seen:
+                continue
+            seen.add(path)
+            name = str(step.get("file_name") or "catalogo.pdf")
+            found.append(
+                {
+                    "id": FLOW_DOC_PREFIX + path,
+                    "type": "document",
+                    "file_path": path,
+                    "file_name": name,
+                    "label": name,
+                }
+            )
+    return found
+
+
+def find_flow_document(db: Session, tenant_id, shortcut_id: str) -> Optional[dict]:
+    if not str(shortcut_id or "").startswith(FLOW_DOC_PREFIX):
+        return None
+    for item in flow_document_shortcuts(db, tenant_id):
+        if item["id"] == shortcut_id:
+            return item
+    return None
+
+
+def last_sent_document_name(db: Session, conversation_id) -> Optional[str]:
+    """El último PDF que sí salió como archivo. Esos envíos quedan guardados como «📄 nombre»."""
+    from app.domain.entities.enums import MessageDirection
+
+    row = (
+        db.query(Message.body)
+        .filter(
+            Message.conversation_id == conversation_id,
+            Message.direction == MessageDirection.OUT.value,
+            Message.body.like("📄 %"),
+        )
+        .order_by(Message.created_at.desc())
+        .first()
+    )
+    if not row or not row[0]:
+        return None
+    return row[0].split("\n", 1)[0][2:].strip() or None
+
+
+def resolve_document_resend(
+    db: Session,
+    *,
+    tenant_id,
+    conversation_id,
+    client_text: str,
+    shortcuts: list[dict],
+) -> Optional[str]:
+    """Si piden el archivo otra vez, elige cuál: el que nombran, o el último que sí se envió."""
+    documents = [
+        s for s in shortcuts if s.get("type") == "document" and s.get("id")
+    ] + flow_document_shortcuts(db, tenant_id)
+    if not documents:
+        return None
+    named = _labeled_shortcuts(documents, client_text)
+    if len(named) == 1:
+        return str(named[0]["id"])
+    last_name = _plain(last_sent_document_name(db, conversation_id) or "")
+    if last_name:
+        hits = [s for s in documents if _plain(str(s.get("file_name") or "")) == last_name]
+        if len(hits) == 1:
+            return str(hits[0]["id"])
+    if len(documents) == 1:
+        return str(documents[0]["id"])
+    return None
 
 
 def wants_photos_again(client_text: str, reply: "AiGeneratedReply", *, conversation_id, asked_at: float) -> bool:
@@ -1495,7 +1621,9 @@ def _shortcut_to_send(
     reply: AiGeneratedReply,
     allow_resend: bool,
 ) -> Optional[dict]:
-    shortcut = find_shortcut(db, tenant.id, reply.shortcut_id)
+    shortcut = find_shortcut(db, tenant.id, reply.shortcut_id) or find_flow_document(
+        db, tenant.id, reply.shortcut_id or ""
+    )
     if shortcut is None:
         log.warning(
             "IA pidió atajo inexistente tenant=%s shortcut_id=%s",

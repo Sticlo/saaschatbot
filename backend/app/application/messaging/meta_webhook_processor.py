@@ -17,6 +17,8 @@ from app.application.whatsapp.meta_cloud_service import (
     find_session_by_phone_number_id,
     find_session_by_waba_id,
 )
+from sqlalchemy.exc import IntegrityError
+
 from app.domain.entities import Conversation, Tenant
 from app.domain.entities.enums import WhatsAppStatus
 from app.infrastructure.persistence.database import SessionLocal
@@ -381,6 +383,14 @@ def process_meta_webhook_payload(payload: dict) -> dict:
                             quoted_id=quoted,
                             ad_referral=msg.get("referral") if isinstance(msg.get("referral"), dict) else None,
                         )
+                    except IntegrityError:
+                        db.rollback()
+                        log.info(
+                            "Webhook Meta repetido tenant=%s wamid=%s",
+                            tenant.id,
+                            wamid,
+                        )
+                        continue
                     except Exception:
                         db.rollback()
                         log.exception(

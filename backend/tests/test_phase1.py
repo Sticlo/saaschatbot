@@ -35,7 +35,7 @@ def test_list_public_plans(client: TestClient):
     assert plans[0]["trial_bait_limit"] == 10
     assert plans[0]["daily_bait_limit"] == 100
     assert plans[0]["max_team_members"] == 5
-    assert plans[0]["features"]["ai_daily_replies"] == 0
+    assert plans[0]["features"]["ai_daily_replies"] == 400
 
 
 def test_only_legacy_emails_stay_on_the_current_plan(client: TestClient, monkeypatch):
@@ -78,8 +78,10 @@ def test_only_legacy_emails_stay_on_the_current_plan(client: TestClient, monkeyp
         moved_plan = db.query(Plan).filter(Plan.id == moved_sub.plan_id).one()
         kept_tenant = db.query(Tenant).filter(Tenant.id == kept.tenant_id).one()
         assert kept_plan.slug == "actual"
-        assert kept_tenant.enforce_credits is False
+        assert kept_tenant.enforce_credits is True
         assert moved_plan.slug == "basico"
+        moved_tenant = db.query(Tenant).filter(Tenant.id == moved.tenant_id).one()
+        assert moved_tenant.enforce_credits is True
 
 
 def test_register_login_and_subscription(client: TestClient):

@@ -239,7 +239,9 @@ def test_delayed_ai_retries_are_promoted_when_due(monkeypatch):
 
 
 @requires_db
-def test_ai_status_never_exposes_provider_errors(client, monkeypatch):
+def test_ai_status_reports_last_provider_failure_without_calling_the_model(client, monkeypatch):
+    from app.infrastructure.ai import ai_text_provider
+    from app.infrastructure.cache.redis_client import get_redis
     from tests.test_security_hardening import _register
 
     def must_not_ping(*_a, **_kw):
@@ -247,12 +249,20 @@ def test_ai_status_never_exposes_provider_errors(client, monkeypatch):
 
     monkeypatch.setattr(deepseek_client, "chat_completion", must_not_ping)
     token = _register(client)["access_token"]
+    get_redis().delete(ai_text_provider._HEALTH_KEY)
     res = client.get("/api/v1/ai/status", headers={"Authorization": f"Bearer {token}"})
 
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["provider_ok"] is True
     assert body["provider_error"] is None
+    assert body["text_fallback"] == "deepseek_retry_then_gemini"
+
+    ai_text_provider._remember_provider(False, "DeepSeek: saldo agotado\nGemini: timeout")
+    failed = client.get("/api/v1/ai/status", headers={"Authorization": f"Bearer {token}"}).json()
+    assert failed["provider_ok"] is False
+    assert "saldo agotado" in failed["provider_error"]
+    get_redis().delete(ai_text_provider._HEALTH_KEY)
 
 
 def test_unhandled_errors_show_calm_message_and_alert_dev(captured_alerts):

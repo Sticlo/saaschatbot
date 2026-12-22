@@ -122,7 +122,7 @@
                 <dd>{{ formatRate(metaMarketingRateCop) }}</dd>
               </div>
             </dl>
-            <p class="rate-example">Si en un mes salen 10.000 respuestas y ninguna viene de anuncio, Meta cobra unos {{ formatPlain(metaExampleBill) }}{{ metaRateGoesUpSoon ? '. Desde enero, unos ' + formatPlain(metaExampleBillJanuary) : '' }}.</p>
+            <p class="rate-example">Ejemplo en mensajes de respuesta, no en chats: si en un mes salen 10.000 respuestas y ninguna viene de anuncio, se cobran 9.000 (las primeras 1.000 van en $0). Meta cobra {{ formatPlain(metaExampleBill) }}{{ metaRateGoesUpSoon ? '. Desde enero, ' + formatPlain(metaExampleBillJanuary) : '' }}.</p>
           </li>
           <li>
             <span class="bill-kicker">Si llegan por anuncio</span>
@@ -131,7 +131,7 @@
           </li>
         </ol>
 
-        <p class="bill-close">Lo que vas a sentir es la suma de las dos cuentas. Un Básico con 6.000 mensajes de respuesta, sin anuncios, queda en {{ formatPlain(199000) }} de Omitel más unos {{ formatPlain(metaBillFor(6000)) }} de Meta{{ metaRateGoesUpSoon ? ', y desde enero unos ' + formatPlain(metaBillFor(6000, true)) : '' }}. Omitel no suma la cuenta de Meta a tu plan. Al llegar al cupo, la IA se pausa y tus asesores siguen atendiendo. Si necesitas más respuestas, subes de plan.</p>
+        <p class="bill-close">Lo que vas a sentir es la suma de las dos cuentas. Un Básico con 6.000 respuestas de la IA (no 6.000 chats), sin anuncios, deja 5.000 respuestas cobradas por Meta después de las 1.000 gratis: {{ formatPlain(199000) }} de Omitel más {{ formatPlain(metaBillFor(6000)) }} de Meta{{ metaRateGoesUpSoon ? ', y desde enero ' + formatPlain(metaBillFor(6000, true)) : '' }}. Omitel no suma la cuenta de Meta a tu plan. Al llegar al cupo de respuestas, la IA se pausa y tus asesores siguen atendiendo. Si necesitas más respuestas, subes de plan.</p>
       </article>
     </div>
   </section>

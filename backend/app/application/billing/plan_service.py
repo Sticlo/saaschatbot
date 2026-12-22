@@ -6,8 +6,8 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.domain.entities import DEFAULT_PLAN_ID, Plan, Subscription, Tenant, User
-from app.domain.entities.enums import UserRole
+from app.domain.entities import DEFAULT_PLAN_ID, CreditTransaction, Plan, Subscription, Tenant, User
+from app.domain.entities.enums import CreditTransactionType, UserRole
 from app.application.billing.plan_price import is_legacy_price_email
 
 PLAN_FEATURES = {
@@ -15,7 +15,6 @@ PLAN_FEATURES = {
     "realtime_panel": True,
     "maps_scraper": True,
     "priority_support": True,
-    "ai_daily_replies": 0,
     "ai_daily_classifications": 0,
     "official_whatsapp_api": True,
     "setup_fee_cop": 0,
@@ -36,6 +35,9 @@ LEGACY_PLAN = {
         **PLAN_FEATURES,
         "legacy": True,
         "tier": "actual",
+        # Los 3 negocios actuales superan 400 respuestas en un día pico. 0 = sin tope diario.
+        "ai_daily_replies": 0,
+        "ai_monthly_replies": 20_000,
     },
 }
 
@@ -56,6 +58,7 @@ PUBLIC_PLANS: list[dict[str, Any]] = [
             **PLAN_FEATURES,
             "tier": "basico",
             "ai_monthly_replies": 5_000,
+            "ai_daily_replies": 400,
             "estimated_chats_month": 1_400,
             "chats_per_day_label": "45 a 50",
         },
@@ -76,6 +79,7 @@ PUBLIC_PLANS: list[dict[str, Any]] = [
             **PLAN_FEATURES,
             "tier": "pro",
             "ai_monthly_replies": 12_000,
+            "ai_daily_replies": 400,
             "estimated_chats_month": 3_400,
             "chats_per_day_label": "110 a 120",
         },
@@ -96,6 +100,7 @@ PUBLIC_PLANS: list[dict[str, Any]] = [
             **PLAN_FEATURES,
             "tier": "escala",
             "ai_monthly_replies": 22_000,
+            "ai_daily_replies": 400,
             "estimated_chats_month": 6_200,
             "chats_per_day_label": "200 o más",
         },
@@ -185,10 +190,10 @@ def ensure_public_plans(db: Session) -> list[Plan]:
 
 
 def _keep_legacy_clients_on_current_plan(db: Session, legacy: Plan) -> None:
-    """Solo los 3 correos acordados se quedan en el plan de $200.000 y sin tope.
+    """Solo los 3 correos acordados se quedan en el plan de $200.000.
 
-    El resto de cuentas que estaban en el plan viejo pasan a Básico. No se les
-    enciende el tope aquí: eso ocurre cuando pagan un plan nuevo.
+    El resto de cuentas que estaban en el plan viejo pasan a Básico, con el
+    cupo de 5.000 y el freno de créditos encendido.
     """
     basico = db.query(Plan).filter(Plan.slug == "basico").first()
     if basico is None:
@@ -202,6 +207,19 @@ def _keep_legacy_clients_on_current_plan(db: Session, legacy: Plan) -> None:
     )
     for subscription, owner, tenant in rows:
         if is_legacy_price_email(owner.email):
-            tenant.enforce_credits = False
+            tenant.enforce_credits = True
             continue
         subscription.plan_id = basico.id
+        tenant.enforce_credits = True
+        previous = int(tenant.plan_credits or 0)
+        if previous > 5_000:
+            tenant.plan_credits = 5_000
+            db.add(
+                CreditTransaction(
+                    tenant_id=tenant.id,
+                    type=CreditTransactionType.MANUAL_ADJUSTMENT.value,
+                    amount=5_000 - previous,
+                    balance_after=5_000 + max(0, int(tenant.topup_credits or 0)),
+                    description="Ajuste de cupo Básico: el saldo de respaldo pasa a 5.000 respuestas",
+                )
+            )

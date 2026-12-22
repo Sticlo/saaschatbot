@@ -55,6 +55,10 @@ _TYPE_MIME: dict[str, str] = {
 }
 
 
+def media_root() -> Path:
+    return _MEDIA_ROOT
+
+
 def _ext_for_mime(mimetype: str) -> str:
     base = (mimetype or "").split(";")[0].strip().lower()
     return _MIME_EXT.get(base, "bin")

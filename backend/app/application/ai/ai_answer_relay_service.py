@@ -102,27 +102,42 @@ def relay_answer(question_id: uuid.UUID) -> bool:
             .order_by(Message.created_at.asc())
             .all()
         )
-        text = compose_relay(tenant, conversation, history, row)
-        if text is None:
-            log.info("Respuesta del dueño no reenviada: el chat ya no lo necesita conv=%s", conversation.id)
-            return False
-        send_text_message(
-            db,
-            tenant=tenant,
-            session=tenant.whatsapp_session,
-            conversation=conversation,
-            text=text,
-            source=MessageSource.BOT.value,
+        from app.application.billing.credit_service import (
+            TEXT_CREDIT_COST,
+            confirm_reserved_credits,
+            refund_reserved_credits,
+            reserve_credits,
         )
-        from app.application.billing.credit_service import TEXT_CREDIT_COST, deduct_credits
 
-        deduct_credits(
+        reservation_key = f"relay:{row.id}:{conversation.id}"
+        reserved = reserve_credits(
             db,
             tenant_id=tenant.id,
             amount=TEXT_CREDIT_COST,
             description="Confirmación IA DeepSeek",
-            commit=True,
+            reservation_key=reservation_key,
         )
+        if not reserved.allowed:
+            get_redis().delete(f"ai:answer_relay:{row.id}:{conversation.id}")
+            return False
+        text = compose_relay(tenant, conversation, history, row)
+        if text is None:
+            refund_reserved_credits(db, tenant_id=tenant.id, reservation_key=reservation_key)
+            log.info("Respuesta del dueño no reenviada: el chat ya no lo necesita conv=%s", conversation.id)
+            return False
+        try:
+            send_text_message(
+                db,
+                tenant=tenant,
+                session=tenant.whatsapp_session,
+                conversation=conversation,
+                text=text,
+                source=MessageSource.BOT.value,
+            )
+        except Exception:
+            refund_reserved_credits(db, tenant_id=tenant.id, reservation_key=reservation_key)
+            raise
+        confirm_reserved_credits(reservation_key)
         log.info("IA le confirmó al cliente lo que respondió el dueño conv=%s", conversation.id)
         return True
     except Exception:

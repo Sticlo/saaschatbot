@@ -3,6 +3,7 @@
 Reglas clave:
 - Modo Legado (`enforce_credits = False`): nunca bloquea la IA ni envía alertas, pero registra
   el consumo real en `credit_transactions` (shadow mode) para métricas exactas.
+  Las cuentas vivas quedan con el freno encendido; este modo solo aplica si se apaga a mano.
 - Modo Controlado (`enforce_credits = True`): valida `plan_status == 'active'` y saldo > 0
   antes de invocar DeepSeek o Gemini; al llegar a 0 entra en pausa segura dejando el panel
   humano activo.
@@ -178,7 +179,7 @@ def can_process_ai(db: Session, tenant: Tenant) -> CreditCheckResult:
     plan_credits = max(0, int(getattr(tenant, "plan_credits", 0) or 0))
     topup_credits = max(0, int(getattr(tenant, "topup_credits", 0) or 0))
 
-    # Modo Legado / Shadow Mode: JAMÁS detiene la IA de clientes antiguos.
+    # Sin freno: registra consumo, pero no detiene la IA.
     if not bool(getattr(tenant, "enforce_credits", False)):
         return CreditCheckResult(
             allowed=True,
@@ -356,6 +357,139 @@ def deduct_credits(
     )
 
 
+def _reserve_key(reservation_key: str) -> str:
+    return f"ai:credit-reserve:{reservation_key}"
+
+
+def reserve_credits(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    amount: int,
+    description: str,
+    reservation_key: str,
+) -> CreditCheckResult:
+    """Bloquea la fila del negocio y descuenta ANTES de llamar al modelo.
+
+    El candado se suelta en el commit, antes de la llamada de red. Si esta misma
+    respuesta ya reservó, no vuelve a cobrar.
+    """
+    from app.infrastructure.cache.redis_client import get_redis
+
+    cost = max(1, int(amount))
+    marker = _reserve_key(reservation_key)
+
+    def _already_reserved() -> bool:
+        try:
+            return bool(get_redis().get(marker))
+        except Exception:
+            return False
+
+    if _already_reserved():
+        tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+        if tenant is None:
+            return CreditCheckResult(allowed=False, reason="Negocio no encontrado")
+        return can_process_ai(db, tenant)
+
+    tenant = (
+        db.query(Tenant)
+        .filter(Tenant.id == tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if tenant is None:
+        return CreditCheckResult(allowed=False, reason="Negocio no encontrado")
+
+    # Otro worker pudo reservar mientras esperábamos el candado.
+    if _already_reserved():
+        db.commit()
+        return can_process_ai(db, tenant)
+
+    check = can_process_ai(db, tenant)
+    if not check.allowed:
+        db.commit()
+        return check
+
+    result = deduct_credits(
+        db,
+        tenant_id=tenant_id,
+        amount=cost,
+        description=f"Reserva {reservation_key}: {description}"[:255],
+        commit=True,
+    )
+    try:
+        get_redis().set(marker, str(result.deducted), ex=6 * 3600)
+    except Exception:
+        log.warning("No se pudo marcar la reserva de crédito %s", reservation_key, exc_info=True)
+    return CreditCheckResult(
+        allowed=True,
+        shadow_mode=result.shadow_mode,
+        plan_credits=result.plan_credits,
+        topup_credits=result.topup_credits,
+    )
+
+
+def refund_reserved_credits(db: Session, *, tenant_id: uuid.UUID, reservation_key: str) -> None:
+    """Devuelve el crédito si la respuesta reservada no llegó a salir."""
+    from app.infrastructure.cache.redis_client import get_redis
+
+    marker = _reserve_key(reservation_key)
+    try:
+        raw = get_redis().get(marker)
+    except Exception:
+        raw = None
+    if not raw:
+        return
+    amount = max(0, int(raw))
+    if amount <= 0:
+        return
+
+    tenant = (
+        db.query(Tenant)
+        .filter(Tenant.id == tenant_id)
+        .with_for_update()
+        .first()
+    )
+    if tenant is None:
+        return
+    tenant.plan_credits = max(0, int(tenant.plan_credits or 0)) + amount
+    if tenant.plan_status == PlanStatus.PAUSED.value and (tenant.plan_credits + max(0, int(tenant.topup_credits or 0))) > 0:
+        tenant.plan_status = PlanStatus.ACTIVE.value
+    db.add(
+        CreditTransaction(
+            tenant_id=tenant.id,
+            type=CreditTransactionType.MANUAL_ADJUSTMENT.value,
+            amount=amount,
+            balance_after=max(0, int(tenant.plan_credits or 0)) + max(0, int(tenant.topup_credits or 0)),
+            description=f"Devolución reserva {reservation_key}"[:255],
+        )
+    )
+    db.commit()
+    try:
+        get_redis().delete(marker)
+    except Exception:
+        log.warning("No se pudo limpiar la reserva %s", reservation_key, exc_info=True)
+
+
+def credit_reservation_open(reservation_key: str) -> bool:
+    from app.infrastructure.cache.redis_client import get_redis
+
+    try:
+        return bool(get_redis().get(_reserve_key(reservation_key)))
+    except Exception:
+        return False
+
+
+def confirm_reserved_credits(reservation_key: str) -> None:
+    """La respuesta salió: la reserva ya cobrada se queda."""
+    from app.infrastructure.cache.redis_client import get_redis
+
+    try:
+        get_redis().delete(_reserve_key(reservation_key))
+    except Exception:
+        log.debug("No se pudo confirmar la reserva %s", reservation_key, exc_info=True)
+
+
 def add_topup_credits(
     db: Session,
     *,
@@ -453,9 +587,8 @@ def apply_paid_plan_quota(
     next_reset_at: Optional[datetime] = None,
     legacy: bool = False,
 ) -> None:
-    """Al pagar: cupo del plan elegido. Los clientes actuales siguen sin tope."""
-    if not legacy:
-        tenant.enforce_credits = True
+    """Al pagar: cupo del plan elegido y freno de créditos encendido."""
+    tenant.enforce_credits = True
     reset_monthly_plan_credits(
         db,
         tenant_id=tenant.id,

@@ -2309,7 +2309,9 @@
         icon: STRIP_ICONS.warn,
         title: "La IA tiene una falla de nuestro lado",
         short: "Falla nuestra, no tuya: ya la revisamos.",
-        text: "No es nada de tu configuración: ya lo estamos revisando. Mientras tanto, responde tú desde aquí.",
+        text: ai.provider_error
+          ? `El proveedor de IA falló: ${ai.provider_error}. Mientras tanto, responde tú desde aquí.`
+          : "No es nada de tu configuración: ya lo estamos revisando. Mientras tanto, responde tú desde aquí.",
       };
     }
     if (ai?.credits?.exhausted) {
@@ -3243,6 +3245,8 @@
       const li = document.createElement("li");
       li.className = "conversation-item" + (c.id === state.activeId ? " active" : "");
       li.dataset.id = c.id;
+      li.tabIndex = 0;
+      li.setAttribute("role", "button");
       const tags = [];
       if (c.interest_status === "interested") tags.push('<span class="interest-tag interested">interesado</span>');
       else if (c.interest_status === "not_interested") tags.push('<span class="interest-tag not">no interesado</span>');
@@ -3255,6 +3259,7 @@
       }
       const subtitle = convSubtitle(c);
       const title = convTitle(c);
+      li.setAttribute("aria-label", `Abrir chat con ${title}`);
       li.classList.toggle("has-unread", Boolean(c.unread_count));
       li.innerHTML = `
         ${avatarHtml(title)}
@@ -3271,6 +3276,12 @@
         </div>
       `;
       li.addEventListener("click", () => selectConversation(c.id));
+      li.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectConversation(c.id);
+        }
+      });
       conversationList.appendChild(li);
     }
     if (list.length > visible.length) {
@@ -7446,6 +7457,7 @@
     const canRetry = state.canWrite && conv.ai_active && aiAllowedInChat(conv) && conv.mode !== "manual";
     $("ai-retry-btn").classList.toggle("hidden", !canRetry);
     $("ai-retry-btn").disabled = !canRetry;
+    $("chat-delete-btn")?.classList.toggle("hidden", !state.canManageGlobal);
     const hint = aiBlockReasonForConv(conv);
     const hintEl = $("chat-ai-hint");
     chatHintAction = hint?.action?.run || null;
@@ -9542,6 +9554,29 @@
   $("toggle-ai-chat").addEventListener("change", async (e) => {
     const enabled = !!e.target.checked;
     await patchConversationAi(enabled);
+  });
+
+  $("chat-delete-btn")?.addEventListener("click", async () => {
+    if (!state.activeId || !state.canManageGlobal) return;
+    const ok = await askConfirm({
+      title: "¿Borrar este chat?",
+      text: "Se eliminan los mensajes y los archivos de este contacto. No se puede deshacer.",
+      confirmLabel: "Borrar",
+      danger: true,
+    });
+    if (!ok) return;
+    const id = state.activeId;
+    try {
+      await api(`/conversations/${id}`, { method: "DELETE" });
+      state.conversations = state.conversations.filter((c) => c.id !== id);
+      if (state.convCache) state.convCache = state.convCache.filter((c) => c.id !== id);
+      state.activeId = null;
+      renderConversationList();
+      $("empty-chat")?.classList.remove("hidden");
+      $("active-chat")?.classList.add("hidden");
+    } catch (err) {
+      alert(err.message);
+    }
   });
 
   $("ai-retry-btn").addEventListener("click", async () => {

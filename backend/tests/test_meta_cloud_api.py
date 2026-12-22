@@ -28,3 +28,28 @@ def test_is_meta_session():
     assert is_meta_session(s) is True
     s.provider = "evolution"
     assert is_meta_session(s) is False
+
+
+def test_meta_access_token_is_encrypted_and_not_in_status_schema():
+    from app.application.whatsapp.meta_cloud_service import meta_creds, read_meta_access_token
+    from app.presentation.schemas.whatsapp import WhatsAppConnectResponse, WhatsAppStatusResponse
+    from app.shared.core import secret_box
+
+    plain = "EAAB-token-de-prueba-whatsapp-cloud"
+    session = WhatsAppSession(
+        instance_name="t_test",
+        provider="meta",
+        meta_phone_number_id="12345",
+        meta_access_token=secret_box.encrypt(plain),
+    )
+    assert session.meta_access_token != plain
+    assert session.meta_access_token.startswith("gAAAAA")
+    assert read_meta_access_token(session) == plain
+    assert meta_creds(session) == ("12345", plain)
+
+    session.meta_access_token = plain
+    assert read_meta_access_token(session) == plain
+
+    for schema in (WhatsAppStatusResponse, WhatsAppConnectResponse):
+        assert "meta_access_token" not in schema.model_fields
+        assert "access_token" not in schema.model_fields

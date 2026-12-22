@@ -621,13 +621,14 @@ def create_meta_template(
     db: Session = Depends(get_db),
 ):
     """Crea una plantilla de mensaje en el WABA oficial del negocio y la deja en revisión de Meta."""
-    from app.application.whatsapp.meta_cloud_service import is_meta_session
+    from app.application.whatsapp.meta_cloud_service import is_meta_session, read_meta_access_token
     from app.infrastructure.meta.cloud_api_client import MetaCloudAPIError, meta_cloud_client
 
     session = db.query(WhatsAppSession).filter(WhatsAppSession.tenant_id == current.tenant_id).first()
     if session is None or not is_meta_session(session):
         raise HTTPException(status_code=409, detail="Esta cuenta no está conectada a WhatsApp oficial (Meta)")
-    if not session.meta_waba_id or not session.meta_access_token:
+    access_token = read_meta_access_token(session)
+    if not session.meta_waba_id or not access_token:
         raise HTTPException(status_code=409, detail="Falta el WABA o el token de Meta para esta cuenta")
 
     component: dict = {"type": "BODY", "text": body.body_text}
@@ -642,7 +643,7 @@ def create_meta_template(
     try:
         data = meta_cloud_client.create_message_template(
             waba_id=session.meta_waba_id,
-            access_token=session.meta_access_token,
+            access_token=access_token,
             payload=payload,
         )
     except MetaCloudAPIError as exc:

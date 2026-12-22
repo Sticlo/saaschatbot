@@ -173,7 +173,7 @@
               </div>
             </div>
             <div class="search-box">
-              <input type="search" id="chat-search" placeholder="Buscar chat…" autocomplete="off" />
+              <input type="search" id="chat-search" placeholder="Buscar chat…" aria-label="Buscar chat" autocomplete="off" />
             </div>
             <div class="chat-tabs">
               <button type="button" id="tab-chats-all" class="chat-tab active">Todos</button>
@@ -285,6 +285,7 @@
                     <input type="checkbox" id="toggle-ai-chat" role="switch" />
                   </label>
                   <button type="button" id="ai-retry-btn" class="btn ghost small" title="Reintentar respuesta IA">Reintentar IA</button>
+                  <button type="button" id="chat-delete-btn" class="btn ghost small danger hidden">Borrar este chat</button>
                 </div>
               </div>
             </div>
@@ -347,7 +348,7 @@
                   <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
                 </button>
                 <div class="composer-field">
-                  <textarea id="message-input" rows="1" placeholder="Mensaje" maxlength="4096"></textarea>
+                  <textarea id="message-input" rows="1" placeholder="Mensaje" aria-label="Mensaje" maxlength="4096"></textarea>
                   <button type="button" id="camera-btn" class="composer-icon composer-camera" aria-label="Tomar foto" title="Tomar foto">
                     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
                   </button>

@@ -98,6 +98,27 @@ def test_history_and_ai_text_use_transcript():
         {"role": "user", "content": "(envió un audio sin texto)"},
     ]
 
+    sent_pdf = SimpleNamespace(
+        direction="out",
+        body="📄 REVELACION DE GENERO PORTAFOLIO_compressed.pdf\nTe comparto el portafolio.",
+        transcript=None,
+    )
+    assert format_history([sent_pdf]) == [
+        {"role": "assistant", "content": "(enviaste un documento): Te comparto el portafolio."},
+    ]
+
+    copied = SimpleNamespace(
+        direction="out",
+        body="Aquí te lo vuelvo a enviar.\n\n📄 catalogo.pdf\n\nCuando lo revises me cuentas.",
+        transcript=None,
+    )
+    assert format_history([copied]) == [
+        {
+            "role": "assistant",
+            "content": "(enviaste un documento): Aquí te lo vuelvo a enviar.\n\nCuando lo revises me cuentas.",
+        },
+    ]
+
 
 def test_new_contact_voice_note_enables_ai(gemini_key):
     from app.application.ai.ai_auto_enable_service import maybe_auto_enable_ai_for_inbound

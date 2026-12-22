@@ -28,9 +28,22 @@ def is_meta_session(session: Optional[WhatsAppSession]) -> bool:
     return (getattr(session, "provider", None) or "").strip().lower() == PROVIDER_META
 
 
+def read_meta_access_token(session: WhatsAppSession) -> str:
+    """Abre el token guardado. Acepta el texto plano anterior hasta que se vuelva a guardar."""
+    raw = (session.meta_access_token or "").strip()
+    if not raw:
+        return ""
+    opened = secret_box.decrypt(raw)
+    if opened:
+        return opened
+    if raw.startswith("gAAAAA"):
+        return ""
+    return raw
+
+
 def meta_creds(session: WhatsAppSession) -> tuple[str, str]:
     phone_number_id = (session.meta_phone_number_id or "").strip()
-    token = (session.meta_access_token or "").strip()
+    token = read_meta_access_token(session)
     if not phone_number_id or not token:
         raise MetaCloudAPIError(
             "Esta sesión Meta no tiene phone_number_id o access_token configurados"
@@ -90,7 +103,7 @@ def connect_meta_cloud(
 
     session.provider = PROVIDER_META
     session.meta_phone_number_id = phone_number_id
-    session.meta_access_token = access_token
+    session.meta_access_token = secret_box.encrypt(access_token)
     session.meta_waba_id = waba_id or session.meta_waba_id
     session.phone_number = phone_e164 or session.phone_number
     session.status = WhatsAppStatus.CONNECTED.value

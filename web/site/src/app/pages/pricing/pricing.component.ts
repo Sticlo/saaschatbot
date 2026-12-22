@@ -102,11 +102,11 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   get metaExampleBill(): number {
-    return Math.max(0, this.metaExampleMessages - this.freeMeta) * this.metaServiceRate;
+    return this.metaBillFor(this.metaExampleMessages);
   }
 
   get metaExampleBillJanuary(): number {
-    return Math.max(0, this.metaExampleMessages - this.freeMeta) * this.metaServiceRateFrom2027;
+    return this.metaBillFor(this.metaExampleMessages, true);
   }
 
   private cyclesFor(monthly: number): Record<BillingCycle, CycleView> {
@@ -177,7 +177,9 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   metaBillFor(messages: number, january = false): number {
-    const rate = january ? this.metaServiceRateFrom2027 : this.metaServiceRate;
+    // La tarifa se muestra con dos decimales: el ejemplo usa esa misma cifra.
+    const raw = january ? this.metaServiceRateFrom2027 : this.metaServiceRate;
+    const rate = Math.round(raw * 100) / 100;
     return Math.max(0, messages - this.freeMeta) * rate;
   }
 

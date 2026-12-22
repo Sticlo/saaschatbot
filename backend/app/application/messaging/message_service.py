@@ -113,6 +113,20 @@ def _detect_media_type_from_body(body: str) -> Optional[str]:
     return None
 
 
+# Línea que solo imita un archivo: «📄 portafolio.pdf». No es el documento.
+_COPIED_FILE_LINE_RE = re.compile(
+    r"^\s*📄\s*\S.*$|^\s*\S[\w .()\[\]-]{0,120}\.(?:pdf|docx?|xlsx?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def without_copied_file_marker(message: str) -> str:
+    """Quita el nombre del archivo cuando se escribió como si eso fuera el documento."""
+    kept = [line for line in (message or "").splitlines() if not _COPIED_FILE_LINE_RE.match(line)]
+    cleaned = "\n".join(kept)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
 def is_media_placeholder_text(body: str) -> bool:
     """True si el texto es solo un placeholder interno ([audio], [image], …) sin nada útil que enviar."""
     text = (body or "").strip()
@@ -536,15 +550,31 @@ def _save_message(
     )
     message.created_at = ts
     bump_conversation_last_message_at(conversation, ts)
+
+    try:
+        with db.begin_nested():
+            db.add(message)
+            db.flush()
+    except IntegrityError:
+        # Otro webhook guardó el mismo id mientras este proceso hacía flush.
+        existing = _find_existing_message(
+            db,
+            tenant_id=tenant.id,
+            conversation_id=conversation.id,
+            evolution_message_id=evolution_message_id or None,
+            body=body,
+            created_at=ts,
+        )
+        if existing:
+            return existing
+        raise
+
     if increment_unread:
         if conversation in db and conversation.id is not None and not inspect(conversation).pending:
             # Atómico en SQL: dos mensajes simultáneos del mismo chat no se pisan el contador.
             conversation.unread_count = func.coalesce(Conversation.unread_count, 0) + 1
         else:
             conversation.unread_count = (conversation.unread_count or 0) + 1
-
-    db.add(message)
-    db.flush()
 
     if publish:
         event_type = "message.in" if direction == MessageDirection.IN.value else "message.out"

@@ -54,6 +54,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    mem_limit: 128m
     ports:
       - "80:80"
       - "443:443"
@@ -72,6 +73,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-saaschatbot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
@@ -92,6 +94,7 @@ services:
   backup:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 256m
     entrypoint: ["/bin/sh", "/backup.sh"]
     environment:
       PGHOST: postgres
@@ -119,7 +122,10 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    mem_limit: 896m
+    # Tope por encima de los ~393 MB actuales. volatile-lru solo borra claves con vencimiento;
+    # las colas sin TTL no se tocan. Si no queda nada vencido, Redis rechaza escrituras nuevas.
+    command: redis-server --appendonly yes --maxmemory 768mb --maxmemory-policy volatile-lru
     volumes:
       - redis_data:/data
     healthcheck:
@@ -133,6 +139,7 @@ services:
       context: ./evolution
     image: omitel/evolution-api:2.2.3-omitel
     restart: unless-stopped
+    mem_limit: 640m
     environment:
       AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?Define EVOLUTION_API_KEY en .env}
       SERVER_URL: http://evolution:8080
@@ -179,6 +186,7 @@ services:
   migrate:
     build: *app-build
     <<: *app-env
+    mem_limit: 256m
     command: alembic upgrade head
     restart: "no"
     depends_on:
@@ -187,6 +195,7 @@ services:
 
   api:
     <<: *app
+    mem_limit: 768m
     volumes:
       - tenant_assets:/app/app/static/assets
       - chat_media:/app/app/static/media
@@ -210,18 +219,22 @@ services:
 
   worker-webhook:
     <<: *app
+    mem_limit: 384m
     command: python -m app.worker webhook
 
   worker-ai:
     <<: *app
+    mem_limit: 448m
     command: python -m app.worker ai
 
   worker-ai-primary:
     <<: *app
+    mem_limit: 448m
     command: python -m app.worker ai --recover-ai
 
   worker-sync:
     <<: *app
+    mem_limit: 384m
     command: python -m app.worker sync
 
 volumes:
