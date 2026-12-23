@@ -99,7 +99,7 @@ def test_account_can_return_to_qr_after_unfinished_migration(monkeypatch):
     )
 
 
-def test_meta_session_cannot_reconnect_by_qr(monkeypatch):
+def test_disconnected_meta_session_can_return_to_qr(monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
@@ -107,6 +107,22 @@ def test_meta_session_cannot_reconnect_by_qr(monkeypatch):
         provider="meta",
         last_connected_at=datetime.now(timezone.utc),
         status="disconnected",
+        metadata_json={},
+    )
+    whatsapp_api._reject_new_qr_when_official_signup_is_on(
+        _db(session, ["otro@test.com"]), _tenant()
+    )
+    assert whatsapp_api._tenant_may_use_legacy_qr(_db(session, ["otro@test.com"]), _tenant(), session)
+
+
+def test_connected_meta_session_is_not_replaced_by_qr(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
+    session = SimpleNamespace(
+        provider="meta",
+        last_connected_at=datetime.now(timezone.utc),
+        status="connected",
         metadata_json={},
     )
     with pytest.raises(HTTPException) as exc:

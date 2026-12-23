@@ -97,9 +97,17 @@ def _session_phone_lock(session: WhatsAppSession) -> Optional[str]:
     return None
 
 
+# Mientras Meta no deje entrar a otros Facebook, el panel solo ofrece el QR.
+OFFICIAL_CONNECT_OFFERED = False
+
+
 def _tenant_may_use_legacy_qr(db: Session, tenant: Tenant, session: Optional[WhatsAppSession]) -> bool:
     """El QR queda disponible para todos mientras la API oficial no esté lista al 100%."""
-    if session is not None and (session.provider or "evolution") == "meta":
+    if (
+        session is not None
+        and (session.provider or "evolution") == "meta"
+        and session.status == WhatsAppStatus.CONNECTED.value
+    ):
         return False
     return True
 
@@ -263,7 +271,8 @@ def meta_embedded_signup_config(current: RequireOwner, db: Session = Depends(get
 
     config_id = (settings.meta_embedded_signup_config_id or "").strip()
     app_id = (settings.meta_app_id or "").strip()
-    enabled = bool(config_id and app_id)
+    # El panel no ofrece WhatsApp Business mientras el QR sea el camino para todos.
+    enabled = OFFICIAL_CONNECT_OFFERED and bool(config_id and app_id)
     tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
     allowed = bool(tenant and _tenant_allows_meta_cloud(db, tenant))
     return WhatsAppEmbeddedSignupConfigResponse(
@@ -366,6 +375,11 @@ def migrate_whatsapp_to_official(
     """Pasa una cuenta que ya usaba QR a la conexión oficial, sin borrar chats ni configuración."""
     from app.config import settings
 
+    if not OFFICIAL_CONNECT_OFFERED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Por ahora WhatsApp se conecta con el código QR.",
+        )
     if not (settings.meta_embedded_signup_config_id or "").strip():
         raise HTTPException(status_code=404, detail="Embedded Signup no está configurado")
 

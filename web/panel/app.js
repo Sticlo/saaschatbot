@@ -1354,12 +1354,11 @@
 
   // El QR queda disponible para todos mientras la API oficial no esté lista al 100%.
   function legacyQrAllowed() {
-    if (state.wa?.provider === "meta") return false;
     return true;
   }
 
   function useOfficialConnect() {
-    return officialConnectReady() && !legacyQrAllowed();
+    return false;
   }
 
   // Plantillas de Meta: el dueño crea una plantilla desde el panel (permiso whatsapp_business_management).
@@ -1408,10 +1407,8 @@
     $("wa-meta-setup-label")?.classList.toggle("hidden", official);
     const embeddedBtn = $("wa-embedded-btn");
     const embeddedHint = $("wa-embedded-hint");
-    if (official) {
-      embeddedBtn?.classList.remove("hidden");
-      embeddedHint?.classList.remove("hidden");
-    }
+    embeddedBtn?.classList.toggle("hidden", !official);
+    embeddedHint?.classList.toggle("hidden", !official);
   }
 
   async function connectMetaOfficial() {
@@ -1516,7 +1513,7 @@
     } catch {
       embeddedConfig = { enabled: false };
     }
-    const show = officialConnectReady();
+    const show = useOfficialConnect();
     btn.classList.toggle("hidden", !show);
     hint?.classList.toggle("hidden", !show);
     if (show) listenEmbeddedSessionEvents();
@@ -1631,6 +1628,9 @@
   }
 
   async function connectEmbeddedSignup() {
+    if (!useOfficialConnect()) {
+      return connectWhatsApp();
+    }
     const err = $("wa-setup-error");
     if (!embeddedConfig?.enabled) return;
     abandonEmbeddedLogin();

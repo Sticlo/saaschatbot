@@ -828,10 +828,21 @@ def start_connection(db: Session, tenant: Tenant, *, pairing_phone: Optional[str
     from app.application.whatsapp.meta_cloud_service import is_meta_session
 
     if is_meta_session(session):
-        raise WhatsAppGatewayError(
-            "Este negocio usa WhatsApp oficial (Meta Cloud API). "
-            "Vincula con POST /whatsapp/meta/connect, no con QR."
-        )
+        if (
+            session.status == WhatsAppStatus.CONNECTED.value
+            or tenant.whatsapp_status == WhatsAppStatus.CONNECTED.value
+        ):
+            raise WhatsAppGatewayError(
+                "Este negocio usa WhatsApp oficial (Meta Cloud API). "
+                "Vincula con POST /whatsapp/meta/connect, no con QR."
+            )
+        # Mientras la API oficial no esté lista, una sesión oficial caída vuelve al QR.
+        session.provider = "evolution"
+        session.meta_access_token = None
+        meta = dict(session.metadata_json or {})
+        meta.pop("official_migration", None)
+        session.metadata_json = meta
+        db.flush()
     assert_pairing_matches_lock(tenant, pairing_phone)
     number = pairing_number(pairing_phone) if pairing_phone else None
     if pairing_phone and number is None:

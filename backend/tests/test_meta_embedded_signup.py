@@ -33,7 +33,17 @@ def test_config_disabled_without_config_id(monkeypatch):
     assert out.app_id is None
 
 
+def test_config_stays_off_while_qr_is_for_everyone(monkeypatch):
+    monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123456789")
+    monkeypatch.setattr(settings, "meta_app_id", "2160290987963998")
+    monkeypatch.setattr(whatsapp_api, "_tenant_allows_meta_cloud", lambda db, tenant: True)
+    out = _config_call(SimpleNamespace(id=uuid.uuid4()))
+    assert out.enabled is False
+    assert out.config_id is None
+
+
 def test_config_enabled_exposes_public_ids_only(monkeypatch):
+    monkeypatch.setattr(whatsapp_api, "OFFICIAL_CONNECT_OFFERED", True)
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123456789")
     monkeypatch.setattr(settings, "meta_app_id", "2160290987963998")
     monkeypatch.setattr(settings, "meta_embedded_signup_feature_type", "whatsapp_business_app_onboarding")
@@ -49,6 +59,7 @@ def test_config_enabled_exposes_public_ids_only(monkeypatch):
 
 
 def test_config_stays_hidden_when_tenant_cannot_use_official_api(monkeypatch):
+    monkeypatch.setattr(whatsapp_api, "OFFICIAL_CONNECT_OFFERED", True)
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123456789")
     monkeypatch.setattr(settings, "meta_app_id", "2160290987963998")
     monkeypatch.setattr(whatsapp_api, "_tenant_allows_meta_cloud", lambda db, tenant: False)
