@@ -14,6 +14,7 @@ FEATURES = {
     "chat_assignees": "Equipo de asesores y marca «de quién es el chat»",
 }
 LIMITS = {
+    "ai_monthly_replies": "Respuestas de IA por mes",
     "ai_daily_replies": "Respuestas de IA por día (0 = sin límite)",
     "ai_daily_classifications": "Clasificaciones de IA por día (0 = sin límite)",
     "max_team_members": "Usuarios del equipo",

@@ -162,7 +162,7 @@ export class PricingComponent implements OnInit, OnDestroy {
 
   replyLimit(plan: Plan): number {
     if (this.keepsLegacyPrice && plan.slug === 'basico') {
-      return 20000;
+      return this.userEmail.trim().toLowerCase() === 'hotelcannesmedellin@gmail.com' ? 24000 : 20000;
     }
     const raw = plan.features?.['ai_monthly_replies'];
     return typeof raw === 'number' ? raw : 0;

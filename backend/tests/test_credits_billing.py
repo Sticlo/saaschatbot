@@ -452,3 +452,61 @@ def test_superadmin_can_toggle_enforce_credits(client, monkeypatch):
     assert r2.status_code == 200, r2.text
     assert r2.json()["tenant"]["credits"]["enforce_credits"] is True
     assert r2.json()["tenant"]["credits"]["topup_credits"] == 5000
+
+
+@requires_db
+def test_tenant_monthly_override_replaces_plan_quota():
+    from types import SimpleNamespace
+
+    from app.application.platform.tenant_overrides import normalize_overrides
+
+    engine, db = _new_db()
+    try:
+        overrides = normalize_overrides({"limits": {"ai_monthly_replies": 24000}})
+        assert overrides["limits"]["ai_monthly_replies"] == 24000
+        tenant = Tenant(
+            business_name="Hotel Override",
+            slug=f"override-{uuid.uuid4().hex[:8]}",
+            plan_status=PlanStatus.ACTIVE.value,
+            plan_credits=19992,
+            topup_credits=0,
+            enforce_credits=True,
+            platform_overrides=overrides,
+        )
+        other = Tenant(
+            business_name="Other Legacy",
+            slug=f"other-{uuid.uuid4().hex[:8]}",
+            plan_status=PlanStatus.ACTIVE.value,
+            plan_credits=20000,
+            topup_credits=0,
+            enforce_credits=True,
+        )
+        db.add_all([tenant, other])
+        db.commit()
+
+        legacy_plan = SimpleNamespace(features={"ai_monthly_replies": 20000})
+        assert credit_service.tenant_reply_limit(db, tenant.id) == 24000
+        assert credit_service.get_credit_summary(db, tenant)["plan_credits_limit"] == 24000
+
+        credit_service.apply_paid_plan_quota(
+            db,
+            tenant=tenant,
+            plan=legacy_plan,
+            description="Renovación",
+            legacy=True,
+        )
+        credit_service.apply_paid_plan_quota(
+            db,
+            tenant=other,
+            plan=legacy_plan,
+            description="Renovación",
+            legacy=True,
+        )
+        db.commit()
+        db.refresh(tenant)
+        db.refresh(other)
+        assert tenant.plan_credits == 24000
+        assert other.plan_credits == 20000
+    finally:
+        db.close()
+        engine.dispose()

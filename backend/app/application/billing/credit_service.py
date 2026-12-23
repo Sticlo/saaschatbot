@@ -89,6 +89,12 @@ def plan_reply_limit(plan: Any) -> int:
 
 
 def tenant_reply_limit(db: Session, tenant_id: uuid.UUID) -> int:
+    from app.application.platform.tenant_overrides import limit_override
+
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    override = limit_override(tenant, "ai_monthly_replies")
+    if override is not None and override > 0:
+        return override
     sub = db.query(Subscription).filter(Subscription.tenant_id == tenant_id).first()
     return plan_reply_limit(sub.plan if sub is not None else None)
 
@@ -588,12 +594,15 @@ def apply_paid_plan_quota(
     legacy: bool = False,
 ) -> None:
     """Al pagar: cupo del plan elegido y freno de créditos encendido."""
+    from app.application.platform.tenant_overrides import limit_override
+
     tenant.enforce_credits = True
+    override = limit_override(tenant, "ai_monthly_replies")
     reset_monthly_plan_credits(
         db,
         tenant_id=tenant.id,
         description=description,
-        credits=plan_reply_limit(plan),
+        credits=override if override is not None and override > 0 else plan_reply_limit(plan),
         next_reset_at=next_reset_at,
     )
 

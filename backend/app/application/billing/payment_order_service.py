@@ -200,7 +200,10 @@ def create_payment_order(
     amount_in_cents = cop_to_wompi_cents(amount_cop)
     reference = new_order_reference(tenant.id)
     integrity_signature = bold_integrity_signature(reference, amount_cop)
-    credits = plan_reply_limit(plan)
+    from app.application.platform.tenant_overrides import limit_override
+
+    override = limit_override(tenant, "ai_monthly_replies")
+    credits = override if override is not None and override > 0 else plan_reply_limit(plan)
     label = f"{plan.name} · {spec.label} ({credits:,} respuestas/mes)".replace(",", ".")
 
     order = PaymentOrder(
