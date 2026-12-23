@@ -520,10 +520,9 @@ def _send_manual_renewal_reminders(db: Session, now: datetime) -> int:
             title="Renueva tu plan",
             paragraphs=[
                 *_value_lines(db, subscription.tenant_id, now),
-                f"Tu {plan.name} está activo hasta el {format_date(end)}. Para que la IA siga respondiendo a tus "
-                f"clientes, renueva por {format_cop(monthly_price_for_tenant(db, subscription.tenant_id, plan))} desde Mi plan: puedes pagar con PSE, "
-                "Bancolombia, Daviplata, Nequi o tarjeta en la página de Wompi.",
-                "Si activas el cobro automático con tarjeta o Nequi, no tendrás que acordarte cada mes.",
+                f"Tu {plan.name} está activo hasta el {format_date(end)}. Puedes renovar antes de esa fecha por "
+                f"{format_cop(monthly_price_for_tenant(db, subscription.tenant_id, plan))} desde Mi plan, con Nequi, PSE o tarjeta en Bold. "
+                "Los 30 días se suman al final de tu periodo actual.",
             ],
             cta="Renovar mi plan",
         )

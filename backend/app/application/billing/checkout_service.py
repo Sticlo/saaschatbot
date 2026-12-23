@@ -13,7 +13,6 @@ from app.application.billing.subscription_service import (
     activate_paid_subscription,
     get_tenant_subscription,
     renewal_period,
-    subscription_is_paid,
 )
 from app.application.billing.tenant_service import log_audit
 from app.application.billing.bold_service import (
@@ -38,9 +37,6 @@ from app.domain.entities import Plan, Tenant, User
 from app.domain.entities.enums import TenantPlan
 
 log = logging.getLogger(__name__)
-
-RENEWAL_WINDOW_DAYS = 7
-
 
 class CheckoutError(ValueError):
     pass
@@ -90,19 +86,7 @@ def create_checkout(
     if plan is None or (not plan.is_public and not legacy_renewal):
         raise CheckoutError("Plan no disponible")
 
-    period_end = subscription.current_period_end
-    renewal_window_open = period_end is None or (
-        (period_end if period_end.tzinfo else period_end.replace(tzinfo=timezone.utc))
-        - datetime.now(timezone.utc)
-        <= timedelta(days=RENEWAL_WINDOW_DAYS)
-    )
-    if (
-        subscription_is_paid(subscription)
-        and subscription.plan_id == plan.id
-        and not renewal_window_open
-    ):
-        raise CheckoutError("Ya tienes este plan activo")
-
+    # Se puede renovar antes de que venza: los 30 días se suman al final del periodo actual.
     from app.application.billing.bold_service import charge_amount_cop
 
     from app.application.billing.plan_price import monthly_price_for_tenant

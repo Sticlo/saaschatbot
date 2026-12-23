@@ -166,6 +166,65 @@ def test_legacy_clients_keep_the_previous_plan_price(client, monkeypatch):
 
 
 @requires_db
+def test_active_plan_can_be_renewed_days_before_it_ends(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.application.billing import checkout_service
+    from app.application.billing.plan_service import get_plan_by_slug
+    from app.domain.entities import Subscription, Tenant, User
+    from app.infrastructure.persistence.database import SessionLocal
+
+    monkeypatch.setattr(settings, "bold_identity_key", "identity-test")
+    monkeypatch.setattr(settings, "bold_secret_key", "secret-test")
+    monkeypatch.setattr(settings, "bold_test_amount_cop", 0)
+    email = f"early-{uuid.uuid4().hex[:8]}@test.com"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "business_name": "Renueva antes",
+            "owner_name": "Dueña",
+            "email": email,
+            "password": "password123",
+            "accept_legal": True,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    end = datetime.now(timezone.utc) + timedelta(days=20)
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).one()
+        tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
+        plan = get_plan_by_slug(db, "basico")
+        sub = db.query(Subscription).filter(Subscription.tenant_id == tenant.id).one()
+        sub.plan_id = plan.id
+        sub.status = "active"
+        sub.current_period_start = end - timedelta(days=30)
+        sub.current_period_end = end
+        db.commit()
+
+    session = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "basico"})
+    assert session.status_code == 200, session.text
+    body = session.json()
+    paid = {
+        "reference_id": body["reference"],
+        "total": body["amount_cop"],
+        "payment_status": "APPROVED",
+        "transaction_id": "tx-early",
+    }
+    monkeypatch.setattr(checkout_service, "fetch_bold_voucher", lambda _ref: paid)
+    status = client.get(f"/api/v1/billing/checkout/{body['reference']}", headers=headers).json()
+    assert status["status"] == "approved"
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).one()
+        sub = db.query(Subscription).filter(Subscription.tenant_id == user.tenant_id).one()
+        renewed_end = sub.current_period_end
+        if renewed_end.tzinfo is None:
+            renewed_end = renewed_end.replace(tzinfo=timezone.utc)
+        assert abs((renewed_end - (end + timedelta(days=30))).total_seconds()) < 5
+
+
+@requires_db
 def test_bold_webhook_ignores_unknown_reference(client, monkeypatch):
     monkeypatch.setattr(settings, "bold_identity_key", "identity-test")
     monkeypatch.setattr(settings, "bold_secret_key", "secret-test")

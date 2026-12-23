@@ -3024,7 +3024,7 @@
           cta?.classList.add("hidden");
         } else {
           if (sub.current_period_end) parts.push(`Vence el ${formatPlanDate(sub.current_period_end)}`);
-          if (cta) cta.textContent = "Mi plan";
+          if (cta) cta.textContent = sub.current_period_end ? "Renovar plan" : "Mi plan";
           cta?.classList.remove("hidden");
         }
       } else if (sub.plan?.name) {

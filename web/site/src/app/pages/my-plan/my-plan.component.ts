@@ -369,11 +369,11 @@ export class MyPlanComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Plan pagado a mano (sin cobro automático) en su última semana: renovar en la página de Wompi. */
+  /** Plan pagado a mano: se puede renovar antes de que venza, sin esperar a que se caiga. */
   get canRenewInWompi(): boolean {
     const sub = this.subscription;
     if (!sub?.is_paid || sub.auto_renew || sub.cancel_at_period_end || !sub.current_period_end) return false;
-    return new Date(sub.current_period_end).getTime() - Date.now() <= 7 * 86_400_000;
+    return true;
   }
 
   private reloadSubscription(after?: () => void): void {

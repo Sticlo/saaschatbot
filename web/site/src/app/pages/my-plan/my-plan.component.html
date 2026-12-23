@@ -103,7 +103,7 @@
             <button type="button" class="btn btn-ghost" [disabled]="!!buyingConcept" (click)="renewPlan()">
               {{ buyingConcept === 'renew' ? 'Abriendo pago…' : 'Renovar 30 días · ' + formatCop(subscription.plan.price_cop) }}
             </button>
-            <p class="hint">El pago se hace en Bold. Tu plan actual se renueva por el mismo valor.</p>
+            <p class="hint">Puedes pagar antes de que venza. El pago se hace en Bold y los 30 días se suman al final de tu periodo actual.</p>
           </div>
         }
 
