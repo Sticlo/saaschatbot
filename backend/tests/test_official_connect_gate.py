@@ -1,7 +1,8 @@
-"""Con el registro oficial activo, el QR queda solo para los correos autorizados."""
+"""El QR queda disponible para todos mientras la API oficial no esté lista al 100%."""
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -38,16 +39,15 @@ def test_qr_stays_available_while_official_signup_is_off(monkeypatch):
     whatsapp_api._reject_new_qr_when_official_signup_is_on(_db(None, []), _tenant())
 
 
-def test_new_account_cannot_start_qr_when_official_signup_is_on(monkeypatch):
+def test_new_account_can_start_qr_when_official_signup_is_on(monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
     session = SimpleNamespace(provider="evolution", last_connected_at=None, status="disconnected")
-    with pytest.raises(HTTPException) as exc:
-        whatsapp_api._reject_new_qr_when_official_signup_is_on(
-            _db(session, ["nuevo@test.com"]), _tenant()
-        )
-    assert exc.value.status_code == 409
+    whatsapp_api._reject_new_qr_when_official_signup_is_on(
+        _db(session, ["nuevo@test.com"]), _tenant()
+    )
+    assert whatsapp_api._tenant_may_use_legacy_qr(_db(session, ["nuevo@test.com"]), _tenant(), session)
 
 
 def test_authorized_email_can_still_use_qr(monkeypatch):
@@ -60,26 +60,18 @@ def test_authorized_email_can_still_use_qr(monkeypatch):
     )
 
 
-def test_personal_email_cannot_use_qr_when_official_signup_is_on(monkeypatch):
+def test_any_email_can_use_qr_when_official_signup_is_on(monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
-    monkeypatch.setattr(
-        settings,
-        "legacy_qr_emails",
-        "bajoelcieloglamping@gmail.com,hotelcannesmedellin@gmail.com,rineventos@gmail.com",
-    )
     session = SimpleNamespace(provider="evolution", last_connected_at=None, status="disconnected")
-    with pytest.raises(HTTPException) as exc:
-        whatsapp_api._reject_new_qr_when_official_signup_is_on(
-            _db(session, ["kofix459@gmail.com"]), _tenant()
-        )
-    assert exc.value.status_code == 409
+    whatsapp_api._reject_new_qr_when_official_signup_is_on(
+        _db(session, ["kofix459@gmail.com"]), _tenant()
+    )
 
 
-def test_previously_linked_account_outside_the_list_cannot_use_qr(monkeypatch):
+def test_previously_linked_account_can_use_qr(monkeypatch):
     from app.config import settings
-    from datetime import datetime, timezone
 
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
     session = SimpleNamespace(
@@ -87,16 +79,13 @@ def test_previously_linked_account_outside_the_list_cannot_use_qr(monkeypatch):
         last_connected_at=datetime.now(timezone.utc),
         status="disconnected",
     )
-    with pytest.raises(HTTPException) as exc:
-        whatsapp_api._reject_new_qr_when_official_signup_is_on(
-            _db(session, ["otro@test.com"]), _tenant()
-        )
-    assert exc.value.status_code == 409
+    whatsapp_api._reject_new_qr_when_official_signup_is_on(
+        _db(session, ["otro@test.com"]), _tenant()
+    )
 
 
-def test_migrated_qr_account_cannot_reconnect_by_qr(monkeypatch):
+def test_account_can_return_to_qr_after_unfinished_migration(monkeypatch):
     from app.config import settings
-    from datetime import datetime, timezone
 
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
     session = SimpleNamespace(
@@ -105,8 +94,24 @@ def test_migrated_qr_account_cannot_reconnect_by_qr(monkeypatch):
         status="disconnected",
         metadata_json={"official_migration": True},
     )
+    whatsapp_api._reject_new_qr_when_official_signup_is_on(
+        _db(session, ["otro@test.com"]), _tenant()
+    )
+
+
+def test_meta_session_cannot_reconnect_by_qr(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123")
+    session = SimpleNamespace(
+        provider="meta",
+        last_connected_at=datetime.now(timezone.utc),
+        status="disconnected",
+        metadata_json={},
+    )
     with pytest.raises(HTTPException) as exc:
         whatsapp_api._reject_new_qr_when_official_signup_is_on(
-            _db(session, ["rineventos@gmail.com"]), _tenant()
+            _db(session, ["otro@test.com"]), _tenant()
         )
     assert exc.value.status_code == 409
+    assert not whatsapp_api._tenant_may_use_legacy_qr(_db(session, ["otro@test.com"]), _tenant(), session)

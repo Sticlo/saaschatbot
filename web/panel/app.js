@@ -1292,7 +1292,8 @@
     waStatus.classList.toggle("wa-dropped", dropped);
     // Caído con chats: la franja de arriba y la tarjeta del centro ya llevan el botón para reconectar.
     const officialOnly = useOfficialConnect();
-    const canMigrate = officialConnectReady() && legacyQrAllowed() && canLink;
+    // Mientras Meta no deje entrar a otros Facebook, no se ofrece pasar a WhatsApp oficial.
+    const canMigrate = false;
     $("wa-connect-btn")?.classList.toggle("hidden", !needsConnect || dropped || !canLink || officialOnly);
     $("wa-setup")?.classList.toggle("is-dropped", dropped);
     const setupTitle = $("wa-setup-title");
@@ -1351,12 +1352,10 @@
     return !!(embeddedConfig && embeddedConfig.enabled && embeddedConfig.allowed);
   }
 
-  // Con la API oficial activa, el QR queda solo para los correos que el servidor autoriza.
+  // El QR queda disponible para todos mientras la API oficial no esté lista al 100%.
   function legacyQrAllowed() {
     if (state.wa?.provider === "meta") return false;
-    if (state.wa?.official_migration) return false;
-    if (!officialConnectReady()) return true;
-    return !!state.wa?.legacy_qr_allowed;
+    return true;
   }
 
   function useOfficialConnect() {
@@ -1403,7 +1402,7 @@
     const box = $("wa-meta-setup");
     if (!box) return;
     const official = showSlot && useOfficialConnect();
-    const manual = showSlot && planAllowsOfficialWhatsapp() && state.canConnectWa && !officialConnectReady();
+    const manual = false;
     box.classList.toggle("hidden", !(official || manual));
     $("wa-meta-manual")?.classList.toggle("hidden", official || !manual);
     $("wa-meta-setup-label")?.classList.toggle("hidden", official);
@@ -1497,10 +1496,12 @@
       if (!data || data.type !== "WA_EMBEDDED_SIGNUP") return;
       const finished = data.event === "FINISH" || data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING";
       if (finished && data.data) {
+        const accounts = Array.isArray(data.data.messaging_account_ids) ? data.data.messaging_account_ids : [];
         embeddedSession = {
           phone_number_id: data.data.phone_number_id || "",
-          waba_id: data.data.waba_id,
-          coexistence: data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING",
+          waba_id: data.data.waba_id || accounts[0] || "",
+          coexistence:
+            data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING" || data.data.is_on_biz_app === true,
         };
       }
     });
@@ -1640,8 +1641,10 @@
       const FB = await loadFacebookSdk(embeddedConfig.app_id, embeddedConfig.graph_api_version || "v21.0");
       if (attempt !== embeddedSignupAttempt) return;
       embeddedSession = null;
-      const extras = { setup: {}, sessionInfoVersion: "3" };
-      if (embeddedConfig.feature_type) extras.featureType = embeddedConfig.feature_type;
+      const extras = { setup: {}, version: "v5" };
+      if (embeddedConfig.feature_type && embeddedConfig.feature_type !== "whatsapp_business_app_onboarding") {
+        extras.featureType = embeddedConfig.feature_type;
+      }
       const code = await waitForEmbeddedLogin(FB, extras, attempt);
       if (attempt !== embeddedSignupAttempt) return;
       setEmbeddedButtonDisabled(true);

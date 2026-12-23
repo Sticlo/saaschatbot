@@ -97,31 +97,11 @@ def _session_phone_lock(session: WhatsAppSession) -> Optional[str]:
     return None
 
 
-def _legacy_qr_emails() -> set[str]:
-    from app.config import settings
-
-    return {
-        email.strip().lower()
-        for email in (settings.legacy_qr_emails or "").split(",")
-        if email.strip()
-    }
-
-
 def _tenant_may_use_legacy_qr(db: Session, tenant: Tenant, session: Optional[WhatsAppSession]) -> bool:
-    """Con la API oficial activa, el QR queda solo para los correos autorizados."""
-    from app.config import settings
-
+    """El QR queda disponible para todos mientras la API oficial no esté lista al 100%."""
     if session is not None and (session.provider or "evolution") == "meta":
         return False
-    if session is not None and _session_official_migration(session):
-        return False
-    if not (settings.meta_embedded_signup_config_id or "").strip():
-        return True
-    emails = {
-        (email or "").strip().lower()
-        for (email,) in db.query(User.email).filter(User.tenant_id == tenant.id).all()
-    }
-    return bool(emails & _legacy_qr_emails())
+    return True
 
 
 def _session_response(
@@ -224,11 +204,6 @@ def _reject_new_qr_when_official_signup_is_on(db: Session, tenant: Tenant) -> No
             status_code=status.HTTP_409_CONFLICT,
             detail="Este negocio usa WhatsApp oficial. Conéctalo de nuevo con WhatsApp Business.",
         )
-    if session is not None and _session_official_migration(session):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Este negocio está pasando a WhatsApp oficial. Conéctalo con WhatsApp Business.",
-        )
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail="Las conexiones nuevas se hacen con WhatsApp Business, en la ventana de Meta.",
@@ -254,6 +229,10 @@ def _connect_whatsapp(
 
     try:
         session = start_connection(db, tenant, pairing_phone=pairing_phone)
+        if _session_official_migration(session) and (session.provider or "evolution") != "meta":
+            meta = dict(session.metadata_json or {})
+            meta.pop("official_migration", None)
+            session.metadata_json = meta
         log_audit(
             db,
             tenant_id=tenant.id,
