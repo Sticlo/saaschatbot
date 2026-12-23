@@ -160,6 +160,14 @@ def test_legacy_clients_keep_the_previous_plan_price(client, monkeypatch):
     checkout = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "actual"})
     assert checkout.status_code == 200, checkout.text
     assert checkout.json()["amount_cop"] == 200_000
+    basico = client.post(
+        "/api/v1/billing/orders",
+        headers=headers,
+        json={"concept": "subscription_monthly", "plan_slug": "basico"},
+    )
+    assert basico.status_code == 200, basico.text
+    assert basico.json()["amount_cop"] == 200_000
+    assert basico.json()["credits_to_add"] == 20000
     public = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "subscription_monthly", "plan_slug": "pro"})
     assert public.status_code == 200, public.text
     assert public.json()["amount_cop"] == 290_000

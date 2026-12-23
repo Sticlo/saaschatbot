@@ -154,15 +154,24 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   cycleViewFor(plan: Plan): CycleView {
+    if (this.keepsLegacyPrice && plan.slug === 'basico') {
+      return this.cyclesFor(this.subscription?.plan?.price_cop || 200000)[this.cycle];
+    }
     return this.cyclesFor(plan.price_cop)[this.cycle];
   }
 
   replyLimit(plan: Plan): number {
+    if (this.keepsLegacyPrice && plan.slug === 'basico') {
+      return 20000;
+    }
     const raw = plan.features?.['ai_monthly_replies'];
     return typeof raw === 'number' ? raw : 0;
   }
 
   chatsPerDay(plan: Plan): string {
+    if (this.keepsLegacyPrice && plan.slug === 'basico') {
+      return '';
+    }
     const raw = plan.features?.['chats_per_day_label'];
     return typeof raw === 'string' && raw.trim() ? raw : '';
   }
@@ -524,6 +533,9 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   ctaLabel(plan: Plan): string {
+    if (this.keepsLegacyPrice && plan.slug === 'basico') {
+      return 'Renovar mi plan actual';
+    }
     if (this.subscription?.is_paid && this.subscription.plan.slug === plan.slug) {
       return 'Plan activo';
     }
@@ -593,7 +605,8 @@ export class PricingComponent implements OnInit, OnDestroy {
     this.checkoutSuccess = '';
     this.checkoutLoading = true;
     this.activePlanSlug = plan.slug;
-    this.billing.createOrder(this.offerConcept(), plan.slug).subscribe({
+    const slug = this.keepsLegacyPrice && plan.slug === 'basico' ? 'actual' : plan.slug;
+    this.billing.createOrder(this.offerConcept(), slug).subscribe({
       next: (session) => {
         void this.openPayment(session).catch((err: Error) => {
           this.checkoutLoading = false;

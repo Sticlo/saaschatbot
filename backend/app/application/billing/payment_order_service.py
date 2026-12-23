@@ -158,6 +158,14 @@ def _subscription_plan_for_order(
     if plan is None:
         raise PaymentOrderError("Plan no disponible.")
     legacy = is_legacy_price_email(user.email) or is_legacy_price_email(tenant_owner_email(db, tenant.id))
+    if (
+        legacy
+        and current is not None
+        and is_legacy_plan(current)
+        and (plan.slug or "") == "basico"
+    ):
+        # Precios solo muestra los planes públicos: el cliente actual renueva el suyo.
+        return current
     if plan.is_public:
         return plan
     if legacy and current is not None and current.id == plan.id:

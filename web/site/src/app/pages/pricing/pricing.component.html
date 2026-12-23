@@ -59,7 +59,7 @@
         <article class="offer-card" *ngFor="let plan of plans" [class.offer-featured]="plan.slug === 'pro'">
           <div class="offer-ribbon">{{ plan.slug === 'pro' ? 'El más elegido' : cycleViewFor(plan).ribbon }}</div>
           <div class="offer-body">
-            <h2 class="offer-name">{{ plan.name }}</h2>
+            <h2 class="offer-name">{{ keepsLegacyPrice && plan.slug === 'basico' ? (subscription?.plan?.name || plan.name) : plan.name }}</h2>
             <p class="offer-desc" *ngIf="chatsPerDay(plan)"><b>{{ chatsPerDay(plan) }} chats al día.</b> Cerca de {{ formatCount(chatsMonth(plan)) }} conversaciones al mes.</p>
             <p class="offer-desc" *ngIf="!chatsPerDay(plan)">{{ plan.description }}</p>
             <div>
