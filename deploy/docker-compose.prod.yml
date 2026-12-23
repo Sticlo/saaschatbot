@@ -73,7 +73,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 768m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-saaschatbot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
@@ -195,7 +195,8 @@ services:
 
   api:
     <<: *app
-    mem_limit: 768m
+    # Tres procesos de gunicorn ocupan unos 700 MB. Con 768m la API se iba a swap y el healthcheck fallaba.
+    mem_limit: 1280m
     volumes:
       - tenant_assets:/app/app/static/assets
       - chat_media:/app/app/static/media
