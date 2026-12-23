@@ -20,25 +20,30 @@ _thread: Optional[threading.Thread] = None
 _stop = threading.Event()
 
 
+def sweep_billing_and_retention() -> None:
+    """Un ciclo del barrido. La sesión sigue abierta mientras corre la retención."""
+    from app.application.privacy.retention_service import anonymize_closed_accounts, purge_expired_chat_media
+
+    with SessionLocal() as db:
+        renewals = process_auto_renewals(db)
+        expired = expire_lapsed_subscriptions(db)
+        credits_sweep = sweep_credit_cycles(db)
+        purged = purge_expired_chat_media()
+        closed = anonymize_closed_accounts(db)
+    if any(renewals.values()):
+        log.info("Cobro automático: %s", renewals)
+    if expired:
+        log.info("Suscripciones vencidas marcadas: %s", expired)
+    if any(credits_sweep.values()):
+        log.info("Ciclos de créditos procesados: %s", credits_sweep)
+    if purged or closed:
+        log.info("Retención: media purgada=%s cuentas cerradas=%s", purged, closed)
+
+
 def _loop() -> None:
     while not _stop.is_set():
         try:
-            with SessionLocal() as db:
-                renewals = process_auto_renewals(db)
-                expired = expire_lapsed_subscriptions(db)
-                credits_sweep = sweep_credit_cycles(db)
-            if any(renewals.values()):
-                log.info("Cobro automático: %s", renewals)
-            if expired:
-                log.info("Suscripciones vencidas marcadas: %s", expired)
-            if any(credits_sweep.values()):
-                log.info("Ciclos de créditos procesados: %s", credits_sweep)
-            from app.application.privacy.retention_service import anonymize_closed_accounts, purge_expired_chat_media
-
-            purged = purge_expired_chat_media()
-            closed = anonymize_closed_accounts(db)
-            if purged or closed:
-                log.info("Retención: media purgada=%s cuentas cerradas=%s", purged, closed)
+            sweep_billing_and_retention()
         except Exception:
             log.exception("Error revisando suscripciones vencidas")
         try:

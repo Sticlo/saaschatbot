@@ -18,6 +18,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 
+@requires_db
+def test_retention_sweep_returns_the_database_connection():
+    from app.application.billing.subscription_sweeper import sweep_billing_and_retention
+    from app.infrastructure.persistence.database import engine
+
+    before = engine.pool.checkedout()
+    sweep_billing_and_retention()
+    assert engine.pool.checkedout() == before
+
+
 def test_purge_expired_chat_media(tmp_path, monkeypatch):
     monkeypatch.setattr(media_cache, "_MEDIA_ROOT", tmp_path)
     old = tmp_path / "tenant" / "old.ogg"

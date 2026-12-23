@@ -146,6 +146,9 @@ def anonymize_closed_accounts(db: Session, now: Optional[datetime] = None) -> in
     if done:
         db.commit()
         log.info("Cuentas anonimizadas a los %s días: %s", ACCOUNT_DELETION_DAYS, done)
+    else:
+        # La consulta abre una transacción: hay que soltarla aunque no haya nada que cerrar.
+        db.rollback()
     return done
 
 
