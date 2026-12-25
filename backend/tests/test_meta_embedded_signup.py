@@ -33,13 +33,14 @@ def test_config_disabled_without_config_id(monkeypatch):
     assert out.app_id is None
 
 
-def test_config_stays_off_while_qr_is_for_everyone(monkeypatch):
+def test_config_offers_official_connect_when_signup_is_configured(monkeypatch):
     monkeypatch.setattr(settings, "meta_embedded_signup_config_id", "123456789")
     monkeypatch.setattr(settings, "meta_app_id", "2160290987963998")
     monkeypatch.setattr(whatsapp_api, "_tenant_allows_meta_cloud", lambda db, tenant: True)
     out = _config_call(SimpleNamespace(id=uuid.uuid4()))
-    assert out.enabled is False
-    assert out.config_id is None
+    assert out.enabled is True
+    assert out.config_id == "123456789"
+    assert out.app_id == "2160290987963998"
 
 
 def test_config_enabled_exposes_public_ids_only(monkeypatch):

@@ -836,7 +836,7 @@ def start_connection(db: Session, tenant: Tenant, *, pairing_phone: Optional[str
                 "Este negocio usa WhatsApp oficial (Meta Cloud API). "
                 "Vincula con POST /whatsapp/meta/connect, no con QR."
             )
-        # Mientras la API oficial no esté lista, una sesión oficial caída vuelve al QR.
+        # Una cuenta que todavía puede usar QR vuelve a esa conexión si la oficial se cayó.
         session.provider = "evolution"
         session.meta_access_token = None
         meta = dict(session.metadata_json or {})

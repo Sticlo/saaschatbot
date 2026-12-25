@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -97,19 +98,50 @@ def _session_phone_lock(session: WhatsAppSession) -> Optional[str]:
     return None
 
 
-# Mientras Meta no deje entrar a otros Facebook, el panel solo ofrece el QR.
-OFFICIAL_CONNECT_OFFERED = False
+# Meta ya deja entrar a otros Facebook. El panel vuelve a ofrecer WhatsApp Business.
+OFFICIAL_CONNECT_OFFERED = True
+# Las cuentas creadas antes de este corte conservan el QR. Las nuevas usan solo la API oficial.
+LEGACY_QR_BEFORE = datetime(2026, 12, 25, 20, 0, tzinfo=timezone.utc)
+
+
+def _legacy_qr_emails() -> set[str]:
+    from app.config import settings
+
+    return {
+        email.strip().lower()
+        for email in (settings.legacy_qr_emails or "").split(",")
+        if email.strip()
+    }
+
+
+def _tenant_created_before_official_only(tenant: Tenant) -> bool:
+    created = getattr(tenant, "created_at", None)
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created < LEGACY_QR_BEFORE
 
 
 def _tenant_may_use_legacy_qr(db: Session, tenant: Tenant, session: Optional[WhatsAppSession]) -> bool:
-    """El QR queda disponible para todos mientras la API oficial no esté lista al 100%."""
+    """El QR sigue para las cuentas que ya existían. Una sesión oficial conectada no vuelve al QR."""
+    from app.config import settings
+
     if (
         session is not None
         and (session.provider or "evolution") == "meta"
         and session.status == WhatsAppStatus.CONNECTED.value
     ):
         return False
-    return True
+    if not OFFICIAL_CONNECT_OFFERED or not (settings.meta_embedded_signup_config_id or "").strip():
+        return True
+    if _tenant_created_before_official_only(tenant):
+        return True
+    emails = {
+        (email or "").strip().lower()
+        for (email,) in db.query(User.email).filter(User.tenant_id == tenant.id).all()
+    }
+    return bool(emails & _legacy_qr_emails())
 
 
 def _session_response(
@@ -271,7 +303,6 @@ def meta_embedded_signup_config(current: RequireOwner, db: Session = Depends(get
 
     config_id = (settings.meta_embedded_signup_config_id or "").strip()
     app_id = (settings.meta_app_id or "").strip()
-    # El panel no ofrece WhatsApp Business mientras el QR sea el camino para todos.
     enabled = OFFICIAL_CONNECT_OFFERED and bool(config_id and app_id)
     tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
     allowed = bool(tenant and _tenant_allows_meta_cloud(db, tenant))

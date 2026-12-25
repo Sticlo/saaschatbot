@@ -1292,8 +1292,7 @@
     waStatus.classList.toggle("wa-dropped", dropped);
     // Caído con chats: la franja de arriba y la tarjeta del centro ya llevan el botón para reconectar.
     const officialOnly = useOfficialConnect();
-    // Mientras Meta no deje entrar a otros Facebook, no se ofrece pasar a WhatsApp oficial.
-    const canMigrate = false;
+    const canMigrate = officialConnectReady() && legacyQrAllowed() && canLink;
     $("wa-connect-btn")?.classList.toggle("hidden", !needsConnect || dropped || !canLink || officialOnly);
     $("wa-setup")?.classList.toggle("is-dropped", dropped);
     const setupTitle = $("wa-setup-title");
@@ -1312,10 +1311,13 @@
       $("wa-setup-btn").classList.toggle("hidden", officialOnly);
       $("wa-setup-alt-btn").classList.toggle("hidden", officialOnly);
       const migrateBtn = $("wa-migrate-official-btn");
-      migrateBtn?.classList.toggle("hidden", !canMigrate);
-      if (canMigrate && officialConnectReady()) {
+      migrateBtn?.classList.toggle("hidden", !canMigrate || !needsConnect);
+      if (canMigrate && !dropped) {
         $("wa-setup-text").innerHTML =
-          "Puedes pasar este mismo número a WhatsApp oficial. WhatsApp Business sigue en el celular, los chats de Omitel se conservan y el precio no cambia." +
+          (onPhone
+            ? "Conéctalo desde este mismo celular con un código, o pásalo a WhatsApp oficial."
+            : "Escanea el código QR, o pasa este mismo número a WhatsApp oficial.") +
+          " WhatsApp Business sigue en el celular y los chats se conservan." +
           lockHint;
       }
       $("wa-setup-btn").textContent = onPhone ? "Conectar con código" : "Mostrar código QR";
@@ -1352,13 +1354,16 @@
     return !!(embeddedConfig && embeddedConfig.enabled && embeddedConfig.allowed);
   }
 
-  // El QR queda disponible para todos mientras la API oficial no esté lista al 100%.
+  // El QR sigue solo en las cuentas que el servidor autoriza. Las nuevas usan WhatsApp Business.
   function legacyQrAllowed() {
-    return true;
+    if (state.wa?.provider === "meta" && state.wa?.status === "connected") return false;
+    if (!officialConnectReady()) return true;
+    if (state.wa?.legacy_qr_allowed == null) return true;
+    return !!state.wa.legacy_qr_allowed;
   }
 
   function useOfficialConnect() {
-    return false;
+    return officialConnectReady() && !legacyQrAllowed();
   }
 
   // Plantillas de Meta: el dueño crea una plantilla desde el panel (permiso whatsapp_business_management).
@@ -1400,7 +1405,7 @@
   function updateMetaSetupUI(showSlot) {
     const box = $("wa-meta-setup");
     if (!box) return;
-    const official = showSlot && useOfficialConnect();
+    const official = showSlot && officialConnectReady();
     const manual = false;
     box.classList.toggle("hidden", !(official || manual));
     $("wa-meta-manual")?.classList.toggle("hidden", official || !manual);
@@ -1409,6 +1414,8 @@
     const embeddedHint = $("wa-embedded-hint");
     embeddedBtn?.classList.toggle("hidden", !official);
     embeddedHint?.classList.toggle("hidden", !official);
+    if (embeddedBtn && official && legacyQrAllowed()) embeddedBtn.classList.remove("primary");
+    if (embeddedBtn && official && !legacyQrAllowed()) embeddedBtn.classList.add("primary");
   }
 
   async function connectMetaOfficial() {
@@ -1513,7 +1520,7 @@
     } catch {
       embeddedConfig = { enabled: false };
     }
-    const show = useOfficialConnect();
+    const show = officialConnectReady();
     btn.classList.toggle("hidden", !show);
     hint?.classList.toggle("hidden", !show);
     if (show) listenEmbeddedSessionEvents();
@@ -1628,7 +1635,7 @@
   }
 
   async function connectEmbeddedSignup() {
-    if (!useOfficialConnect()) {
+    if (!officialConnectReady()) {
       return connectWhatsApp();
     }
     const err = $("wa-setup-error");
