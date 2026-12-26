@@ -163,8 +163,12 @@ def backup_problems(directory: Path, now: Optional[float] = None) -> list[str]:
 
 
 # Avisar antes de que el kernel mate un proceso. El droplet tiene ~3,8 GiB.
+# Linux mueve a swap páginas quietas aunque todavía quede RAM. Ese swap solo,
+# sin que baje la memoria disponible, no es una emergencia.
 MEM_AVAILABLE_ALERT_KB = 250 * 1024
 SWAP_USED_ALERT_KB = 400 * 1024
+SWAP_ALERT_MAX_AVAILABLE_KB = 700 * 1024
+SWAP_FULL_ALERT_RATIO = 0.75
 REDIS_MEMORY_ALERT_RATIO = 0.85
 
 
@@ -192,8 +196,12 @@ def memory_problems(meminfo_kb: dict[str, int], redis_info: dict) -> list[str]:
     swap_free = meminfo_kb.get("SwapFree")
     if swap_total and swap_free is not None:
         swap_used = max(0, swap_total - swap_free)
-        if swap_used > SWAP_USED_ALERT_KB:
-            problems.append(f"Swap en uso: {swap_used // 1024} MB (aviso sobre {SWAP_USED_ALERT_KB // 1024} MB).")
+        swap_full = swap_used >= int(swap_total * SWAP_FULL_ALERT_RATIO)
+        ram_tight = available is not None and available < SWAP_ALERT_MAX_AVAILABLE_KB
+        if swap_full or (swap_used > SWAP_USED_ALERT_KB and ram_tight):
+            problems.append(
+                f"Swap en uso: {swap_used // 1024} MB de {swap_total // 1024} MB."
+            )
     used = int(redis_info.get("used_memory") or 0)
     ceiling = int(redis_info.get("maxmemory") or 0)
     if ceiling <= 0 and used > 0:
