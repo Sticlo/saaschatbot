@@ -21,7 +21,9 @@ class _Response:
         return self._payload
 
 
-def test_calendar_state_is_single_use():
+def test_calendar_state_is_single_use(monkeypatch):
+    monkeypatch.setattr(calendar, "calendar_available", lambda: True)
+    monkeypatch.setattr(calendar.settings, "google_client_id", "cliente-de-prueba")
     url = calendar.start_calendar_connect(tenant_id=uuid.uuid4(), user_id=uuid.uuid4())
     assert "calendar.app.created" in url
     assert "calendar.events" not in url
