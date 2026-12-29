@@ -15,6 +15,7 @@
   const LEGACY_STORAGE_KEY = "saaschatbot_token";
   const THEME_STORAGE_KEY = "omitel_panel_theme";
   const MAX_ALERT_RECIPIENTS = 5;
+  let alertRecipientLimit = MAX_ALERT_RECIPIENTS;
   const CONV_FULL_REFRESH_LIVE_MS = 60000;
   // Cuentas con miles de chats: pintar la lista entera trababa el panel en cada refresco.
   const LIST_CHUNK = 80;
@@ -54,6 +55,9 @@
     appointmentsDate: null,
     appointmentsDay: null,
     appointmentsStaffId: null,
+    appointmentsScope: "day",
+    appointmentsLoadSeq: 0,
+    appointmentsBookStaffId: null,
     staff: [],
     teamUsers: [],
     chatAssignees: false,
@@ -751,6 +755,7 @@
     $("appointments-panel").classList.add("hidden");
     $("inventory-panel").classList.add("hidden");
     $("orders-panel").classList.add("hidden");
+    $("quotes-panel").classList.add("hidden");
     $("ai-alert-banner").classList.add("hidden");
     setupProgress.done = null;
     $("ai-questions-badge").classList.add("hidden");
@@ -763,6 +768,7 @@
     $("sidebar-chats").classList.remove("hidden");
     $("mode-chats").classList.add("active");
     $("mode-orders").classList.remove("active");
+    $("mode-quotes")?.classList.remove("active");
     $("mode-appointments").classList.remove("active");
     $("mode-inventory").classList.remove("active");
     $("mode-ai").classList.remove("active");
@@ -1719,8 +1725,10 @@
     return window.matchMedia("(pointer: coarse) and (max-width: 820px)").matches ? "code" : "qr";
   }
 
+  const PHONE_LAYOUT = "(max-width: 768px), (max-height: 520px) and (max-width: 1100px)";
+
   function isPhoneLayout() {
-    return window.matchMedia("(max-width: 768px)").matches;
+    return window.matchMedia(PHONE_LAYOUT).matches;
   }
 
   function formatPairCode(code) {
@@ -2809,6 +2817,8 @@
     if (schedule) {
       state.onboarding.bookingEnabled = !!schedule.ai_booking_enabled;
       state.onboarding.bookingAllowed = schedule.ai_booking_allowed !== false;
+      state.onboarding.openTime = schedule.open_time || "";
+      state.onboarding.closeTime = schedule.close_time || "";
     }
     renderOnboarding();
     renderAvisosDot();
@@ -4238,6 +4248,7 @@
     appointments: "appointments-panel",
     inventory: "inventory-panel",
     orders: "orders-panel",
+    quotes: "quotes-panel",
   };
 
   function switchPanelMode(mode) {
@@ -4247,20 +4258,23 @@
     const isAppointments = mode === "appointments";
     const isInventory = mode === "inventory";
     const isOrders = mode === "orders";
+    const isQuotes = mode === "quotes";
     const isAi = mode === "ai";
 
     $("mode-chats").classList.toggle("active", isChats);
     $("mode-orders").classList.toggle("active", isOrders);
+    $("mode-quotes").classList.toggle("active", isQuotes);
     $("mode-appointments").classList.toggle("active", isAppointments);
     $("mode-inventory").classList.toggle("active", isInventory);
     $("mode-ai").classList.toggle("active", isAi);
     $("sidebar-chats").classList.toggle("hidden", !isChats);
     $("chat-area").classList.toggle("ai-setup-mode", isAi);
-    $("chat-area").classList.toggle("appointments-mode", isAppointments || isInventory || isOrders);
+    $("chat-area").classList.toggle("appointments-mode", isAppointments || isInventory || isOrders || isQuotes);
     $("ai-setup-panel").classList.toggle("hidden", !isAi);
     $("appointments-panel").classList.toggle("hidden", !isAppointments);
     $("inventory-panel").classList.toggle("hidden", !isInventory);
     $("orders-panel").classList.toggle("hidden", !isOrders);
+    $("quotes-panel").classList.toggle("hidden", !isQuotes);
 
     if (isChats) {
       if (state.activeId) {
@@ -4290,6 +4304,10 @@
         if (changed) openSplitPane($("appointments-panel"), "agenda", { animate: false });
         loadAppointmentsPanel();
         loadResults();
+      }
+      if (isQuotes) {
+        if (changed) openSplitPane($("quotes-panel"), quotesAllowed() ? "nueva" : "locked", { animate: false });
+        loadQuotesPanel();
       }
     }
     renderQuickShortcuts();
@@ -4356,6 +4374,14 @@
     state.appointmentModalConversationId = null;
   }
 
+  function showCalendarModal() {
+    $("calendar-modal")?.classList.remove("hidden");
+  }
+
+  function hideCalendarModal() {
+    $("calendar-modal")?.classList.add("hidden");
+  }
+
   function showAppointmentFormError(msg) {
     const el = $("appointment-form-error");
     if (!el) return;
@@ -4381,9 +4407,6 @@
       bookingBox.checked = allowed && !!schedule.ai_booking_enabled;
       bookingBox.disabled = !allowed;
       bookingBox.title = allowed ? "" : "Tu plan no incluye que la IA agende citas. Escríbenos para activarlo.";
-    }
-    if ($("schedule-reminders") && schedule.appointment_reminders !== undefined) {
-      $("schedule-reminders").checked = !!schedule.appointment_reminders;
     }
     if ($("schedule-staff-label") && schedule.staff_label !== undefined) {
       $("schedule-staff-label").value = schedule.staff_label || "";
@@ -4418,9 +4441,10 @@
     setSplitRow(panel, "equipo", team.length ? `${team.length} ${team.length === 1 ? "persona" : "personas"}` : "Una sola agenda");
     const day = state.appointmentsDay;
     if (day && state.appointmentsDate) {
-      const busy = (day.slots || []).filter((s) => s.status === "busy" && s.appointment).length;
+      const busy = (day.appointments || []).length;
+      const upcoming = state.appointmentsScope === "upcoming";
       const isToday = state.appointmentsDate === formatDateISO(new Date());
-      const when = isToday ? "Hoy" : formatDayLabel(state.appointmentsDate);
+      const when = upcoming ? "Próximas" : isToday ? "Hoy" : formatDayLabel(state.appointmentsDate);
       setSplitRow(panel, "agenda", `${when} · ${busy ? `${busy} ${busy === 1 ? "cita" : "citas"}` : "sin citas"}`, busy ? "count" : "", busy);
     }
   }
@@ -4465,6 +4489,7 @@
         const tags = [
           !m.is_active ? '<span class="staff-tag staff-tag-off">No disponible</span>' : "",
           m.phone ? '<span class="staff-tag" title="Recibe aviso de sus citas por WhatsApp">Aviso</span>' : "",
+          m.meeting_url ? '<span class="staff-tag" title="Sus citas reciben este enlace">Enlace</span>' : "",
           m.upcoming_count
             ? `<span class="staff-tag">${m.upcoming_count} cita${m.upcoming_count === 1 ? "" : "s"}</span>`
             : "",
@@ -4504,6 +4529,18 @@
     renderBookingOffHint();
   }
 
+  function renderScopeTabs() {
+    document.querySelectorAll("#appointments-scope [data-scope]").forEach((btn) => {
+      const active = btn.getAttribute("data-scope") === state.appointmentsScope;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelector(".appointments-day-head")?.classList.toggle(
+      "is-upcoming",
+      state.appointmentsScope === "upcoming",
+    );
+  }
+
   function renderStaffChips(dayPayload) {
     const box = $("appointments-staff-chips");
     if (!box) return;
@@ -4513,78 +4550,194 @@
       box.innerHTML = "";
       return;
     }
-    box.innerHTML = team
-      .map((m) => {
-        const active = m.id === dayPayload.staff_id;
+    const allActive = !state.appointmentsStaffId;
+    const chips = [
+      `<button type="button" role="tab" aria-selected="${allActive}" data-staff-id=""
+        class="appointments-staff-chip${allActive ? " active" : ""}">Todas</button>`,
+      ...team.map((m) => {
+        const active = m.id === state.appointmentsStaffId;
         return `<button type="button" role="tab" aria-selected="${active}" data-staff-id="${escapeHtml(m.id)}"
           class="appointments-staff-chip${active ? " active" : ""}${m.is_active ? "" : " off"}"
           title="${m.is_active ? "" : "No disponible para citas nuevas"}">${escapeHtml(m.name)}</button>`;
-      })
-      .join("");
+      }),
+    ];
+    box.innerHTML = chips.join("");
     box.querySelectorAll(".appointments-staff-chip").forEach((el) => {
       el.addEventListener("click", () => {
-        state.appointmentsStaffId = el.getAttribute("data-staff-id");
-        loadAppointmentsDay(state.appointmentsDate);
+        const nextId = el.getAttribute("data-staff-id") || null;
+        if (nextId === (state.appointmentsStaffId || null)) return;
+        state.appointmentsStaffId = nextId;
+        paintStaffChipSelection();
+        loadAppointmentsAgenda();
       });
     });
   }
 
-  function renderAppointmentsSlots(dayPayload) {
-    const list = $("appointments-slot-list");
-    if (!list) return;
-    const slots = dayPayload?.slots || [];
-    if (!slots.length) {
-      const who = (dayPayload?.staff || []).find((m) => m.id === dayPayload?.staff_id);
-      list.innerHTML = dayPayload?.off_day && who
-        ? `<li class="muted appointments-empty">${escapeHtml(who.name)} no trabaja este día.</li>`
-        : '<li class="muted appointments-empty">No hay bloques para este día. Ajusta el horario del negocio.</li>';
-      return;
-    }
-    list.innerHTML = slots
-      .map((slot) => {
-        const busy = slot.status === "busy" && slot.appointment;
-        const cls = busy ? "appointments-slot-busy" : "appointments-slot-free";
-        const time = `${escapeHtml(slot.start)} – ${escapeHtml(slot.end)}`;
-        let statusHtml;
-        if (busy) {
-          const name = escapeHtml(slot.appointment.client_name || "Cliente");
-          const notes = slot.appointment.notes
-            ? `<span class="appointments-slot-notes">${escapeHtml(slot.appointment.notes)}</span>`
-            : "";
-          statusHtml = `<span class="appointments-slot-status">Ocupado · ${name}</span>${notes}`;
-        } else {
-          statusHtml = '<span class="appointments-slot-status">Libre<span class="appointments-slot-add" aria-hidden="true">+ Agendar</span></span>';
-        }
-        const data = busy
-          ? `data-appointment-id="${escapeHtml(slot.appointment.id)}"`
-          : `data-slot-start="${escapeHtml(slot.start)}" data-slot-end="${escapeHtml(slot.end)}"`;
-        return `<li class="appointments-slot ${cls}" ${data} role="button" tabindex="0">
-          <span class="appointments-slot-time">${time}</span>
-          <div class="appointments-slot-meta">${statusHtml}</div>
-        </li>`;
-      })
-      .join("");
+  function paintStaffChipSelection() {
+    const box = $("appointments-staff-chips");
+    if (!box) return;
+    box.querySelectorAll(".appointments-staff-chip").forEach((el) => {
+      const active = (el.getAttribute("data-staff-id") || null) === (state.appointmentsStaffId || null);
+      el.classList.toggle("active", active);
+      el.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  }
 
-    list.querySelectorAll(".appointments-slot").forEach((el) => {
-      el.addEventListener("click", () => {
-        const appointmentId = el.getAttribute("data-appointment-id");
-        if (appointmentId) {
-          const appt = slots
-            .map((s) => s.appointment)
-            .find((a) => a && a.id === appointmentId);
-          openAppointmentModal({ appointment: appt });
-      return;
+  let stopAgendaSkeleton = () => {};
+
+  function startAgendaSkeleton(list) {
+    stopAgendaSkeleton();
+    const stop = showSkeleton(list, "list", 5);
+    stopAgendaSkeleton = stop;
+    return () => {
+      stop();
+      if (stopAgendaSkeleton === stop) stopAgendaSkeleton = () => {};
+    };
+  }
+
+  function agendaLoadCurrent(seq, scope, iso) {
+    if (state.appointmentsLoadSeq !== seq || state.appointmentsScope !== scope) return false;
+    return scope !== "day" || state.appointmentsDate === iso;
+  }
+
+  async function apiAgenda(path) {
+    try {
+      return await api(path);
+    } catch (err) {
+      if (!(err.status >= 500)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return api(path);
+    }
+  }
+
+  function showAgendaLoadError() {
+    const list = $("appointments-slot-list");
+    if (list) {
+      list.innerHTML = `<li class="appointments-empty-state appointments-load-error">
+        <strong>No se pudo cargar la agenda</strong>
+        <span class="muted">Intenta de nuevo en unos segundos.</span>
+        <button type="button" class="btn ghost small" data-appointments-retry>Reintentar</button>
+      </li>`;
+    }
+    setAppointmentsStatus("");
+  }
+
+  function meetingLinkHtml(url) {
+    const href = String(url || "").trim();
+    if (!/^https?:\/\//i.test(href)) return "";
+    return `<a class="appointments-join" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">Unirse</a>`;
+  }
+
+  function meetingRowHtml(appointment, { showDate = false } = {}) {
+    const time = `${escapeHtml(appointment.start || "")} – ${escapeHtml(appointment.end || "")}`;
+    const who = escapeHtml(appointment.client_name || "Cliente");
+    const host = appointment.staff_name ? `Con ${escapeHtml(appointment.staff_name)}` : "";
+    const date = showDate && appointment.date ? formatDayLabel(appointment.date) : "";
+    const meta = [date, host].filter(Boolean).join(" · ");
+    const notes = appointment.notes
+      ? `<span class="appointments-meeting-notes">${escapeHtml(appointment.notes)}</span>`
+      : "";
+    return `<li class="appointments-meeting" data-appointment-id="${escapeHtml(appointment.id)}" role="button" tabindex="0">
+      <span class="appointments-slot-time">${time}</span>
+      <div>
+        <span class="appointments-meeting-who">${who}</span>
+        ${meta ? `<span class="appointments-meeting-meta">${meta}</span>` : ""}
+        ${notes}
+      </div>
+      ${meetingLinkHtml(appointment.meeting_url)}
+    </li>`;
+  }
+
+  function freeSlotHtml(slot) {
+    const time = `${escapeHtml(slot.start)} – ${escapeHtml(slot.end)}`;
+    const free = Number(slot.free_count || 0);
+    const people = free > 1 ? `Libre · ${free} personas` : "Libre";
+    return `<li class="appointments-slot appointments-slot-free" data-slot-start="${escapeHtml(slot.start)}" data-slot-end="${escapeHtml(slot.end)}" role="button" tabindex="0">
+      <span class="appointments-slot-time">${time}</span>
+      <div class="appointments-slot-meta"><span class="appointments-slot-status">${people}<span class="appointments-slot-add" aria-hidden="true">+ Agendar</span></span></div>
+    </li>`;
+  }
+
+  function bindAgendaRows(list, appointments) {
+    const openRow = (el) => {
+      const appointmentId = el.getAttribute("data-appointment-id");
+      if (appointmentId) {
+        const appt = appointments.find((a) => a && a.id === appointmentId);
+        openAppointmentModal({ appointment: appt });
+        return;
+      }
+      openAppointmentModal({
+        start: el.getAttribute("data-slot-start"),
+        end: el.getAttribute("data-slot-end"),
+        staffId: state.appointmentsStaffId || "",
+      });
+    };
+    list.querySelectorAll(".appointments-meeting, .appointments-slot").forEach((el) => {
+      el.addEventListener("click", (event) => {
+        if (event.target.closest(".appointments-join")) return;
+        openRow(el);
+      });
+      el.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openRow(el);
         }
-        openAppointmentModal({
-          start: el.getAttribute("data-slot-start"),
-          end: el.getAttribute("data-slot-end"),
-        });
       });
     });
+  }
+
+  function renderAppointmentsAgenda(payload) {
+    const list = $("appointments-slot-list");
+    if (!list) return;
+    const appointments = payload?.appointments || [];
+    const upcoming = state.appointmentsScope === "upcoming";
+    const who = (payload?.staff || []).find((m) => m.id === state.appointmentsStaffId);
+    const parts = [];
+
+    if (!appointments.length) {
+      const title = upcoming
+        ? "No hay citas próximas"
+        : state.appointmentsDate === formatDateISO(new Date())
+          ? "Hoy no hay citas"
+          : "Este día no hay citas";
+      const detail = who
+        ? `${who.name} no tiene citas en esta vista.`
+        : "Cuando se agende una, aparece aquí y queda asignada sola.";
+      parts.push(`<li class="appointments-empty-state"><strong>${escapeHtml(title)}</strong><span class="muted">${escapeHtml(detail)}</span></li>`);
+    } else if (upcoming) {
+      let lastDate = "";
+      appointments.forEach((appointment) => {
+        if (appointment.date && appointment.date !== lastDate) {
+          lastDate = appointment.date;
+          parts.push(`<li class="appointments-day-group">${escapeHtml(formatDayLabel(appointment.date))}</li>`);
+        }
+        parts.push(meetingRowHtml(appointment));
+      });
+    } else {
+      parts.push('<li class="appointments-section-label">Citas</li>');
+      appointments.forEach((appointment) => parts.push(meetingRowHtml(appointment)));
+    }
+
+    if (!upcoming) {
+      const free = (payload?.slots || []).filter((slot) => slot.status === "free");
+      if (payload?.off_day && who) {
+        parts.push(`<li class="muted appointments-empty">${escapeHtml(who.name)} no trabaja este día.</li>`);
+      } else if (free.length) {
+        parts.push('<li class="appointments-section-label">Horarios libres</li>');
+        free.forEach((slot) => parts.push(freeSlotHtml(slot)));
+      } else if (!appointments.length) {
+        parts.push('<li class="muted appointments-empty">No hay bloques libres este día. Ajusta el horario del negocio.</li>');
+      }
+    }
+
+    list.innerHTML = parts.join("");
+    bindAgendaRows(list, appointments);
   }
 
   async function loadAppointmentsDay(iso) {
+    state.appointmentsScope = "day";
     state.appointmentsDate = iso;
+    renderScopeTabs();
     const label = $("appointments-today-label");
     const heading = $("appointments-day-heading");
     if (label) label.textContent = formatDayLabel(iso);
@@ -4595,28 +4748,61 @@
     if ($("appointment-date")) $("appointment-date").value = iso;
 
     const list = $("appointments-slot-list");
-    const stopSkel = showSkeleton(list, "list", 5);
+    const seq = ++state.appointmentsLoadSeq;
+    const staffId = state.appointmentsStaffId;
+    const stopSkel = startAgendaSkeleton(list);
     setAppointmentsStatus("");
 
     try {
-      const staffParam = state.appointmentsStaffId
-        ? `&staff_id=${encodeURIComponent(state.appointmentsStaffId)}`
-        : "";
-      const day = await api(`/appointments/day?day=${encodeURIComponent(iso)}${staffParam}`);
+      const staffParam = staffId ? `&staff_id=${encodeURIComponent(staffId)}` : "";
+      const day = await apiAgenda(`/appointments/day?day=${encodeURIComponent(iso)}${staffParam}`);
       stopSkel();
-      if (state.appointmentsDate !== iso) return;
+      if (!agendaLoadCurrent(seq, "day", iso)) return;
       state.appointmentsDay = day;
       state.appointmentsStaffId = day.staff_id || null;
       renderStaffChips(day);
-      renderAppointmentsSlots(day);
+      renderAppointmentsAgenda(day);
       renderAppointmentsRows();
     } catch (err) {
       stopSkel();
-      if (list) {
-        list.innerHTML = `<li class="error">${escapeHtml(err.message)}</li>`;
-      }
-      setAppointmentsStatus(err.message, true);
+      if (!agendaLoadCurrent(seq, "day", iso)) return;
+      showAgendaLoadError();
     }
+  }
+
+  async function loadUpcomingAppointments() {
+    state.appointmentsScope = "upcoming";
+    renderScopeTabs();
+    const label = $("appointments-today-label");
+    const heading = $("appointments-day-heading");
+    if (heading) heading.textContent = "Próximas";
+    if (label) label.textContent = "Las que siguen, asignadas a quien las atiende.";
+
+    const list = $("appointments-slot-list");
+    const seq = ++state.appointmentsLoadSeq;
+    const staffId = state.appointmentsStaffId;
+    const stopSkel = startAgendaSkeleton(list);
+    setAppointmentsStatus("");
+    try {
+      const staffParam = staffId ? `?staff_id=${encodeURIComponent(staffId)}` : "";
+      const upcoming = await apiAgenda(`/appointments/upcoming${staffParam}`);
+      stopSkel();
+      if (!agendaLoadCurrent(seq, "upcoming")) return;
+      state.appointmentsDay = { ...(state.appointmentsDay || {}), ...upcoming, slots: [] };
+      state.appointmentsStaffId = upcoming.staff_id || null;
+      renderStaffChips(upcoming);
+      renderAppointmentsAgenda(upcoming);
+      renderAppointmentsRows();
+    } catch (err) {
+      stopSkel();
+      if (!agendaLoadCurrent(seq, "upcoming")) return;
+      showAgendaLoadError();
+    }
+  }
+
+  function loadAppointmentsAgenda() {
+    if (state.appointmentsScope === "upcoming") return loadUpcomingAppointments();
+    return loadAppointmentsDay(state.appointmentsDate || formatDateISO(new Date()));
   }
 
   async function loadAppointmentsPanel() {
@@ -4630,7 +4816,128 @@
     } catch (err) {
       setScheduleStatus(err.message);
     }
-    await Promise.all([loadStaff(), loadAppointmentsDay(state.appointmentsDate)]);
+    await Promise.all([loadStaff(), loadAppointmentsAgenda(), loadAppointmentCalendar()]);
+  }
+
+  function renderAppointmentCalendar() {
+    const calendar = state.appointmentCalendar || {};
+    const connected = !!calendar.connected;
+    const allowed = calendar.allowed !== false && state.subscription?.google_calendar_allowed !== false;
+    const account = $("calendar-account");
+    if (account) {
+      account.textContent = !allowed
+        ? "Conectar Google va en el plan Pro."
+        : connected
+          ? `Conectado como ${calendar.email || "tu cuenta de Google"}. Las citas quedan en el calendario Citas de tu Google.`
+          : calendar.available === false
+            ? "Google no está configurado en este servidor."
+            : "Todavía no está conectado.";
+    }
+    $("calendar-intro")?.classList.toggle("hidden", !allowed);
+    $("calendar-connect-btn")?.classList.toggle("hidden", !allowed || connected || calendar.available === false);
+    $("calendar-plan-btn")?.classList.toggle("hidden", allowed);
+    $("calendar-disconnect-btn")?.classList.toggle("hidden", !connected);
+    $("calendar-meet-row")?.classList.toggle("hidden", !connected);
+    if ($("calendar-meet")) $("calendar-meet").checked = !!calendar.meet;
+    const ownerOnly = !state.canManageGlobal;
+    if ($("calendar-connect-btn")) $("calendar-connect-btn").disabled = ownerOnly;
+    if ($("calendar-disconnect-btn")) $("calendar-disconnect-btn").disabled = ownerOnly;
+    if ($("calendar-meet")) $("calendar-meet").disabled = ownerOnly || !connected;
+    const googleBtn = $("agenda-google-btn");
+    if (googleBtn) {
+      googleBtn.classList.toggle("is-on", connected);
+      const googleLabel = googleBtn.querySelector("[data-google-label]");
+      if (googleLabel) googleLabel.textContent = connected ? "Google · listo" : "Google";
+      const googleHint = !allowed
+        ? "Conectar Google va en el plan Pro"
+        : connected
+          ? `Conectado como ${calendar.email || "tu cuenta de Google"}`
+          : "Poner las citas en tu Google";
+      googleBtn.title = googleHint;
+      googleBtn.setAttribute("aria-label", googleHint);
+    }
+    renderAppointmentsRows();
+  }
+
+  async function loadAppointmentCalendar() {
+    try {
+      state.appointmentCalendar = await api("/appointments/calendar");
+    } catch (err) {
+      state.appointmentCalendar = { available: false, connected: false, email: "", meet: false };
+      if ($("calendar-status")) $("calendar-status").textContent = err.message;
+    }
+    renderAppointmentCalendar();
+  }
+
+  async function connectAppointmentCalendar() {
+    if (state.appointmentCalendar?.allowed === false || state.subscription?.google_calendar_allowed === false) {
+      $("calendar-status").textContent = "Conectar Google va en el plan Pro.";
+      return;
+    }
+    if (!state.canManageGlobal) {
+      $("calendar-status").textContent = "Solo el dueño puede conectar el calendario";
+      return;
+    }
+    const btn = $("calendar-connect-btn");
+    if (btn) btn.disabled = true;
+    $("calendar-status").textContent = "Abriendo Google…";
+    try {
+      const started = await api("/appointments/calendar/connect", { method: "POST" });
+      if (!started?.url) throw new Error("Google no devolvió el enlace para conectar");
+      location.href = started.url;
+    } catch (err) {
+      $("calendar-status").textContent = err.message;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function disconnectAppointmentCalendar() {
+    if (!state.canManageGlobal) return;
+    if (!confirm("¿Desconectar Google Calendar? Las citas que ya están allá se quedan. Las nuevas dejan de copiarse.")) return;
+    try {
+      state.appointmentCalendar = await api("/appointments/calendar", { method: "DELETE" });
+      $("calendar-status").textContent = "Calendario desconectado.";
+      renderAppointmentCalendar();
+    } catch (err) {
+      $("calendar-status").textContent = err.message;
+    }
+  }
+
+  async function saveAppointmentCalendarMeet() {
+    if (!state.canManageGlobal) return;
+    const meet = !!$("calendar-meet")?.checked;
+    try {
+      state.appointmentCalendar = await api("/appointments/calendar", {
+        method: "PUT",
+        body: JSON.stringify({ meet }),
+      });
+      $("calendar-status").textContent = meet
+        ? "Listo. Cada cita nueva sale con su enlace de Meet."
+        : "Las citas siguen en el calendario, sin enlace nuevo.";
+      renderAppointmentCalendar();
+      await loadAppointmentsAgenda();
+    } catch (err) {
+      if ($("calendar-meet")) $("calendar-meet").checked = !meet;
+      $("calendar-status").textContent = err.message;
+    }
+  }
+
+  async function openCalendarConnectionResult() {
+    const params = new URLSearchParams(location.search);
+    const result = params.get("calendar");
+    if (!result) return;
+    const msg = params.get("msg") || "";
+    params.delete("calendar");
+    params.delete("msg");
+    const rest = params.toString();
+    history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
+    switchPanelMode("appointments");
+    openSplitPane($("appointments-panel"), "agenda");
+    await loadAppointmentCalendar();
+    showCalendarModal();
+    $("calendar-status").textContent = result === "ok"
+      ? "Listo. Las próximas citas quedan en tu calendario."
+      : msg || "No se pudo conectar el calendario.";
   }
 
   function fillAppointmentStaffSelect(appointment) {
@@ -4649,8 +4956,9 @@
       .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`);
     if (!isEdit) options.unshift('<option value="">Quien esté libre</option>');
     select.innerHTML = options.join("");
-    select.value = isEdit ? appointment.staff_id || "" : state.appointmentsStaffId || "";
+    select.value = isEdit ? appointment.staff_id || "" : state.appointmentsBookStaffId || "";
     if (select.selectedIndex < 0) select.selectedIndex = 0;
+    $("appointment-staff-hint")?.classList.toggle("hidden", isEdit);
   }
 
   function hideStaffModal() {
@@ -4723,6 +5031,7 @@
     $("staff-name").value = member?.name || "";
     enhancePhoneInput($("staff-phone"));
     setPhoneValue($("staff-phone"), member?.phone || "");
+    if ($("staff-meeting")) $("staff-meeting").value = member?.meeting_url || "";
     $("staff-start").value = member?.start_time || "";
     $("staff-end").value = member?.end_time || "";
     const { open, close } = businessHours();
@@ -4743,7 +5052,7 @@
 
   async function refreshAfterStaffChange() {
     await loadStaff();
-    await loadAppointmentsDay(state.appointmentsDate);
+    await loadAppointmentsAgenda();
   }
 
   async function submitStaffForm(event) {
@@ -4756,6 +5065,7 @@
       work_days: selectedStaffDays(),
       start_time: custom ? $("staff-start")?.value || null : null,
       end_time: custom ? $("staff-end")?.value || null : null,
+      meeting_url: $("staff-meeting")?.value?.trim() || null,
       is_active: !!$("staff-active")?.checked,
     };
     if (!payload.work_days.length) {
@@ -4773,7 +5083,6 @@
         ? await api(`/appointments/staff/${id}`, { method: "PATCH", body: JSON.stringify(payload) })
         : await api("/appointments/staff", { method: "POST", body: JSON.stringify(payload) });
       hideStaffModal();
-      if (!id) state.appointmentsStaffId = saved.id;
       const bookingWasOn = !!state.onboarding.bookingEnabled;
       if (!id) fillScheduleForm(await api("/appointments/schedule").catch(() => null));
       await refreshAfterStaffChange();
@@ -4814,21 +5123,23 @@
     }
   }
 
-  function openAppointmentModal({ appointment = null, start = "", end = "" } = {}) {
+  function openAppointmentModal({ appointment = null, start = "", end = "", staffId = "" } = {}) {
     const isEdit = Boolean(appointment?.id);
     $("appointment-modal-title").textContent = isEdit ? "Editar cita" : "Nueva cita";
     $("appointment-id").value = appointment?.id || "";
     if (appointment?.starts_at) {
-      $("appointment-date").value = formatDateISO(new Date(appointment.starts_at));
+      $("appointment-date").value = appointment.date || formatDateISO(new Date(appointment.starts_at));
     } else {
       $("appointment-date").value = state.appointmentsDate || formatDateISO(new Date());
     }
-    $("appointment-start").value = start || isoToTimeInput(appointment?.starts_at) || "09:00";
-    $("appointment-end").value = end || isoToTimeInput(appointment?.ends_at) || "10:00";
+    $("appointment-start").value = start || appointment?.start || isoToTimeInput(appointment?.starts_at) || "09:00";
+    $("appointment-end").value = end || appointment?.end || isoToTimeInput(appointment?.ends_at) || "10:00";
     $("appointment-client").value = appointment?.client_name || "";
     enhancePhoneInput($("appointment-phone"));
     setPhoneValue($("appointment-phone"), appointment?.client_phone || "");
+    if ($("appointment-meeting")) $("appointment-meeting").value = appointment?.meeting_url || "";
     $("appointment-notes").value = appointment?.notes || "";
+    state.appointmentsBookStaffId = isEdit ? null : staffId || null;
     fillAppointmentStaffSelect(appointment);
     state.appointmentModalConversationId = appointment?.conversation_id || null;
 
@@ -4859,14 +5170,13 @@
         break_start: $("schedule-break-start")?.value || "",
         break_end: $("schedule-break-end")?.value || "",
         ai_booking_enabled: !!$("schedule-ai-booking")?.checked,
-        appointment_reminders: !!$("schedule-reminders")?.checked,
         staff_label: $("schedule-staff-label")?.value?.trim() || "",
       };
       const saved = await api("/appointments/schedule", { method: "PUT", body: JSON.stringify(payload) });
       fillScheduleForm(saved);
       setScheduleStatus(saved.ai_booking_enabled ? "✓ Guardado · la IA agenda citas" : "✓ Horario guardado");
       refreshReadinessSoon();
-      await loadAppointmentsDay(state.appointmentsDate);
+      await loadAppointmentsAgenda();
     } catch (err) {
       setScheduleStatus(err.message);
     } finally {
@@ -4884,6 +5194,7 @@
       client_name: $("appointment-client")?.value?.trim(),
       client_phone: getPhoneValue($("appointment-phone")) || null,
       notes: $("appointment-notes")?.value?.trim() || null,
+      meeting_url: $("appointment-meeting")?.value?.trim() || null,
     };
     if (!$("appointment-staff-field")?.classList.contains("hidden")) {
       const staffId = $("appointment-staff")?.value || null;
@@ -4893,22 +5204,22 @@
     btn.disabled = true;
     $("appointment-form-error")?.classList.add("hidden");
     try {
-      if (id) {
-        await api(`/appointments/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-      } else {
-        await api("/appointments", { method: "POST", body: JSON.stringify(payload) });
-      }
+      const saved = id
+        ? await api(`/appointments/${id}`, { method: "PATCH", body: JSON.stringify(payload) })
+        : await api("/appointments", { method: "POST", body: JSON.stringify(payload) });
       hideAppointmentModal();
       const dayIso = payload.date || state.appointmentsDate;
       if (dayIso !== state.appointmentsDate) {
         state.appointmentsDate = dayIso;
       }
-      await loadAppointmentsDay(state.appointmentsDate);
-      setAppointmentsStatus(id ? "Cita actualizada" : "Cita creada");
+      await loadAppointmentsAgenda();
+      const who = saved?.staff_name ? ` · quedó con ${saved.staff_name}` : "";
+      const link = !id && saved?.meeting_url ? " · con enlace" : "";
+      setAppointmentsStatus(id ? "Cita actualizada" : `Cita creada${who}${link}`);
     } catch (err) {
       if (err.status === 409) {
         showAppointmentFormError(`Espacio tomado. ${err.message}. Elige otra hora.`);
-        loadAppointmentsDay(state.appointmentsDate).catch(() => {});
+        loadAppointmentsAgenda().catch(() => {});
         return;
       }
       showAppointmentFormError(err.message);
@@ -4930,7 +5241,7 @@
     try {
       await api(`/appointments/${id}`, { method: "DELETE" });
       hideAppointmentModal();
-      await loadAppointmentsDay(state.appointmentsDate);
+      await loadAppointmentsAgenda();
       setAppointmentsStatus("Cita eliminada");
     } catch (err) {
       showAppointmentFormError(err.message);
@@ -5222,6 +5533,232 @@
     }, 600);
   }
 
+  const ownerCoach = { proposalId: null, undoId: null, file: null, busy: false, priorMessage: "", priorReply: "", next: "" };
+  const OWNER_COACH_PLACEHOLDER = "Ejemplo: la IA les ofrece domicilio y aquí solo se recoge.";
+
+  function setOwnerCoachStatus(text) {
+    setStatusText("owner-coach-status", text);
+  }
+
+  function setOwnerCoachReviewing(reviewing) {
+    $("owner-coach-compose")?.classList.toggle("hidden", reviewing);
+    $("owner-coach-field")?.classList.toggle("hidden", reviewing);
+    $("owner-coach-file-btn")?.classList.toggle("hidden", reviewing);
+    if (reviewing) $("owner-coach-file-name")?.classList.add("hidden");
+    else renderOwnerCoachFile();
+    document.querySelector(".owner-coach")?.classList.toggle("is-reviewing", reviewing);
+    $("owner-coach-input").readOnly = reviewing;
+  }
+
+  function hideOwnerCoachNext() {
+    ownerCoach.next = "";
+    $("owner-coach-go")?.classList.add("hidden");
+  }
+
+  function showOwnerCoachNext(next) {
+    ownerCoach.next = next || "";
+    const go = $("owner-coach-go");
+    if (!go) return;
+    const label = next === "whatsapp" ? "Ver conexión" : next === "plan" ? "Ver mi plan" : "";
+    go.textContent = label;
+    go.classList.toggle("hidden", !label);
+  }
+
+  function clearOwnerCoachFile() {
+    ownerCoach.file = null;
+    $("owner-coach-file").value = "";
+    $("owner-coach-file-name").classList.add("hidden");
+  }
+
+  function renderOwnerCoachFile() {
+    const row = $("owner-coach-file-name");
+    row.querySelector("span").textContent = ownerCoach.file ? ownerCoach.file.name : "";
+    row.classList.toggle("hidden", !ownerCoach.file);
+  }
+
+  function clearOwnerCoachThread() {
+    ownerCoach.priorMessage = "";
+    ownerCoach.priorReply = "";
+    $("owner-coach-heard")?.classList.add("hidden");
+    if ($("owner-coach-heard")) $("owner-coach-heard").textContent = "";
+    $("owner-coach-restart")?.classList.add("hidden");
+    hideOwnerCoachNext();
+    const input = $("owner-coach-input");
+    if (input) input.placeholder = OWNER_COACH_PLACEHOLDER;
+  }
+
+  function resetOwnerCoachPreview() {
+    ownerCoach.proposalId = null;
+    $("owner-coach-heard").classList.add("hidden");
+    $("owner-coach-reply").classList.add("hidden");
+    $("owner-coach-restart")?.classList.add("hidden");
+    hideOwnerCoachNext();
+    $("owner-coach-note").classList.add("hidden");
+    $("owner-coach-note").textContent = "";
+    $("owner-coach-changes").classList.add("hidden");
+    $("owner-coach-changes").innerHTML = "";
+    $("owner-coach-confirm").classList.add("hidden");
+    setOwnerCoachReviewing(false);
+  }
+
+  function showOwnerCoachThread() {
+    if (!ownerCoach.priorReply) return;
+    $("owner-coach-heard").textContent = `Me dijiste: ${ownerCoach.priorMessage}`;
+    $("owner-coach-heard").classList.remove("hidden");
+    $("owner-coach-reply").textContent = ownerCoach.priorReply;
+    $("owner-coach-reply").classList.remove("hidden");
+    $("owner-coach-restart").classList.remove("hidden");
+  }
+
+  function renderOwnerCoachPreview(result) {
+    ownerCoach.proposalId = result.proposal_id || null;
+    if (ownerCoach.priorMessage) {
+      $("owner-coach-heard").textContent = `Me dijiste: ${ownerCoach.priorMessage}`;
+      $("owner-coach-heard").classList.remove("hidden");
+    }
+    $("owner-coach-reply").textContent = result.reply || "";
+    $("owner-coach-reply").classList.toggle("hidden", !result.reply);
+    $("owner-coach-restart").classList.toggle("hidden", !result.reply || Boolean(result.proposal_id));
+    showOwnerCoachNext(result.proposal_id ? "" : result.next);
+    $("owner-coach-note").textContent = result.note || "";
+    $("owner-coach-note").classList.toggle("hidden", !result.note);
+    const changes = result.changes || [];
+    $("owner-coach-changes").innerHTML = changes.map((change) => {
+      const before = change.before
+        ? `<p class="owner-coach-before">Ahora: ${escapeHtml(change.before)}</p>`
+        : change.kept
+          ? `<p class="owner-coach-before">Lo demás se queda igual.</p>`
+          : "";
+      const afterLabel = change.before ? "Queda" : "";
+      const after = afterLabel
+        ? `<p><span class="owner-coach-after-label">${afterLabel}</span>${escapeHtml(change.after || "")}</p>`
+        : `<p>${escapeHtml(change.after || "")}</p>`;
+      return `<li><strong>${escapeHtml(change.label)}</strong>${before}${after}</li>`;
+    }).join("");
+    $("owner-coach-changes").classList.toggle("hidden", !changes.length);
+    const reviewing = Boolean(ownerCoach.proposalId);
+    $("owner-coach-confirm").classList.toggle("hidden", !reviewing);
+    setOwnerCoachReviewing(reviewing);
+    if (reviewing) $("owner-coach-confirm").scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  async function sendOwnerCoach() {
+    if (ownerCoach.busy) return;
+    const message = $("owner-coach-input").value.trim();
+    if (!message && !ownerCoach.file) {
+      setOwnerCoachStatus(ownerCoach.priorReply ? "Escribe lo que falta." : "Escribe el cambio o lo que te pasa, o sube el archivo.");
+      $("owner-coach-input").focus();
+      return;
+    }
+    ownerCoach.busy = true;
+    ownerCoach.undoId = null;
+    $("owner-coach-undo").classList.add("hidden");
+    $("owner-coach-try")?.classList.add("hidden");
+    if (ownerCoach.priorReply) {
+      ownerCoach.proposalId = null;
+      $("owner-coach-note").classList.add("hidden");
+      $("owner-coach-changes").classList.add("hidden");
+      $("owner-coach-confirm").classList.add("hidden");
+      setOwnerCoachReviewing(false);
+      showOwnerCoachThread();
+    } else {
+      resetOwnerCoachPreview();
+    }
+    setOwnerCoachStatus("Revisando…");
+    $("owner-coach-send").disabled = true;
+    $("owner-coach-send").textContent = "Revisando…";
+    const body = new FormData();
+    body.append("message", message);
+    if (ownerCoach.priorMessage && ownerCoach.priorReply) {
+      body.append("prior_message", ownerCoach.priorMessage);
+      body.append("prior_reply", ownerCoach.priorReply);
+    }
+    if (ownerCoach.file) body.append("file", ownerCoach.file);
+    try {
+      const result = await api("/outbound/owner-coach", { method: "POST", body }, 90000);
+      renderOwnerCoachPreview(result);
+      if (!result.proposal_id && result.reply && result.next === "ask") {
+        const said = message || "Subí un archivo.";
+        ownerCoach.priorMessage = ownerCoach.priorMessage
+          ? `${ownerCoach.priorMessage}\n${said}`.slice(0, 2000)
+          : said;
+        ownerCoach.priorReply = result.reply;
+        $("owner-coach-heard").textContent = `Me dijiste: ${ownerCoach.priorMessage}`;
+        $("owner-coach-heard").classList.remove("hidden");
+        $("owner-coach-input").value = "";
+        $("owner-coach-input").placeholder = "Escribe lo que falta";
+        $("owner-coach-input").focus();
+      } else if (!result.proposal_id && result.reply) {
+        $("owner-coach-heard").classList.add("hidden");
+        $("owner-coach-restart").classList.remove("hidden");
+      }
+      setOwnerCoachStatus("");
+    } catch (err) {
+      if (ownerCoach.priorReply) showOwnerCoachThread();
+      setOwnerCoachStatus(err.message || "No se pudo revisar.");
+    } finally {
+      ownerCoach.busy = false;
+      $("owner-coach-send").disabled = false;
+      $("owner-coach-send").textContent = "Revisar";
+    }
+  }
+
+  async function applyOwnerCoach() {
+    if (!ownerCoach.proposalId || ownerCoach.busy) return;
+    ownerCoach.busy = true;
+    $("owner-coach-apply").disabled = true;
+    $("owner-coach-cancel").disabled = true;
+    setOwnerCoachStatus("Guardando…");
+    try {
+      const result = await api("/outbound/owner-coach/apply", {
+        method: "POST",
+        body: JSON.stringify({ proposal_id: ownerCoach.proposalId }),
+      }, 30000);
+      resetOwnerCoachPreview();
+      clearOwnerCoachThread();
+      clearOwnerCoachFile();
+      $("owner-coach-input").value = "";
+      await loadAiSetupPanel();
+      await loadAiQuestions();
+      openAiPane("cambio", { animate: false });
+      ownerCoach.undoId = result.undo_id || null;
+      $("owner-coach-undo").classList.toggle("hidden", !ownerCoach.undoId);
+      $("owner-coach-try")?.classList.remove("hidden");
+      setOwnerCoachStatus("Guardado. La IA ya lo usa.");
+    } catch (err) {
+      setOwnerCoachStatus(err.message || "No se pudo guardar.");
+    } finally {
+      ownerCoach.busy = false;
+      $("owner-coach-apply").disabled = false;
+      $("owner-coach-cancel").disabled = false;
+    }
+  }
+
+  async function undoOwnerCoach() {
+    if (!ownerCoach.undoId || ownerCoach.busy) return;
+    ownerCoach.busy = true;
+    $("owner-coach-undo").disabled = true;
+    setOwnerCoachStatus("Deshaciendo…");
+    try {
+      await api("/outbound/owner-coach/undo", {
+        method: "POST",
+        body: JSON.stringify({ undo_id: ownerCoach.undoId }),
+      }, 15000);
+      ownerCoach.undoId = null;
+      $("owner-coach-undo").classList.add("hidden");
+      $("owner-coach-try")?.classList.add("hidden");
+      await loadAiSetupPanel();
+      await loadAiQuestions();
+      openAiPane("cambio", { animate: false });
+      setOwnerCoachStatus("Listo. Quedó como estaba.");
+    } catch (err) {
+      setOwnerCoachStatus(err.message || "No se pudo deshacer.");
+    } finally {
+      ownerCoach.busy = false;
+      $("owner-coach-undo").disabled = false;
+    }
+  }
+
   function setAiQuestionsStatus(text) {
     setStatusText("ai-questions-status", text);
   }
@@ -5266,6 +5803,7 @@
       actions.after(status);
     }
     status.classList.toggle("hidden", !actions);
+    fitBizTextareas(pane);
   }
 
   function closeAiPane() {
@@ -5307,6 +5845,61 @@
     return line.length > max ? `${line.slice(0, max - 1)}…` : line;
   }
 
+  function textHasHours(value) {
+    return /(?:\d{1,2}(?::\d{2})?\s*(?:a\.?\s*m\.?|p\.?\s*m\.?)|\d{1,2}:\d{2}|\b(?:lun(?:es)?|mar(?:tes)?|mi[eé]r(?:coles)?|jue(?:ves)?|vie(?:rnes)?|s[aá]b(?:ado)?s?|dom(?:ingo)?s?)\b)/i.test(value || "");
+  }
+
+  function renderProductsPriceNote() {
+    const note = $("biz-products-price-note");
+    const text = $("biz-products-price-text");
+    const go = $("biz-products-inventory");
+    const lead = $("biz-products-lead");
+    if (!note || !text || !go) return;
+    const prices = state.aiProfile?.readiness?.items?.find((i) => i.key === "prices");
+    const servicePrices = prices?.field === "biz-products";
+    if (lead) {
+      lead.textContent = servicePrices
+        ? "Cada servicio con su precio. Con eso la IA puede cotizar."
+        : "Lo principal que tus clientes te piden.";
+    }
+    const show = !!prices && !prices.done;
+    note.classList.toggle("hidden", !show);
+    go.classList.toggle("hidden", servicePrices || !show);
+    if (!show) return;
+    text.textContent = servicePrices
+      ? "Falta el precio de cada servicio, por ejemplo «Corte $25.000»."
+      : "Los precios exactos van en Inventario. Con esos cotiza la IA.";
+  }
+
+  function renderHoursNote() {
+    const note = $("biz-hours-note");
+    if (!note) return;
+    const hours = $("biz-hours")?.value.trim() || "";
+    const booking = !!state.onboarding?.bookingEnabled;
+    const open = state.onboarding?.openTime;
+    const close = state.onboarding?.closeTime;
+    if (booking && open && close) {
+      note.textContent = `El horario de citas ya está en Citas: ${open} a ${close}. Aquí basta la dirección.`;
+      note.classList.remove("hidden");
+      return;
+    }
+    if (hours && !textHasHours(hours)) {
+      note.textContent = "Falta el horario, por ejemplo «lun a sáb 9am-7pm».";
+      note.classList.remove("hidden");
+      return;
+    }
+    note.textContent = "";
+    note.classList.add("hidden");
+  }
+
+  function fitBizTextareas(root = $("ai-setup-panel")) {
+    root?.querySelectorAll("textarea").forEach((el) => {
+      if (!el.getClientRects().length) return;
+      el.style.height = "auto";
+      el.style.height = `${Math.min(Math.max(el.scrollHeight, 72), 320)}px`;
+    });
+  }
+
   function renderAiList() {
     const panel = $("ai-setup-panel");
     if (!panel) return;
@@ -5322,34 +5915,54 @@
     const alertCount = state.onboarding?.alertCount;
     const required = (key, id) => {
       const it = item(key);
-      if (!it) return { sub: aiRowText(val(id)) || "Opcional", mark: val(id) ? "ok" : "" };
-      if (it.done) return { sub: aiRowText(val(id)) || "Listo", mark: "ok" };
-      return { sub: val(id) && it.hint ? aiRowText(it.hint) : "Falta", mark: "todo" };
+      if (!it) return { sub: val(id) ? "Listo" : "Opcional", mark: val(id) ? "ok" : "" };
+      if (it.done) return { sub: "Listo", mark: "ok" };
+      if (key === "payments" && val(id)) return { sub: "Falta el número o la cuenta", mark: "todo" };
+      return { sub: "Falta", mark: "todo" };
     };
     const products = required("products", "biz-products");
     const prices = item("prices");
     const invTip = tips.find((t) => t.action === "inventory");
-    if (prices && !prices.done && products.mark === "ok") Object.assign(products, { sub: "Faltan los precios en Inventario", mark: "todo" });
-    else if (invTip && products.mark === "ok") Object.assign(products, { sub: `Listo · sugerencia: ${invTip.label}`, mark: "tip" });
+    if (prices && !prices.done && products.mark === "ok") Object.assign(products, { sub: "Faltan los precios", mark: "todo" });
+    else if (invTip && products.mark === "ok") Object.assign(products, { sub: invTip.label, mark: "tip" });
+    const location = required("location", "biz-hours");
+    const hoursText = val("biz-hours");
+    const bookingHours = !!state.onboarding?.bookingEnabled && state.onboarding?.openTime && state.onboarding?.closeTime;
+    if (hoursText && !textHasHours(hoursText) && !bookingHours) {
+      location.sub = "Falta el horario";
+      location.mark = "todo";
+    } else if (location.mark === "ok" && bookingHours && !textHasHours(hoursText)) {
+      location.sub = "Listo";
+    }
+    const priceField = $("biz-prices-field");
+    if (priceField) priceField.classList.toggle("hidden", !val("biz-prices"));
+    renderProductsPriceNote();
+    renderHoursNote();
     const rows = {
       negocio: {
-        sub: [val("biz-name"), val("biz-industry")].filter(Boolean).join(" · ") || "Ponle nombre",
+        sub: val("biz-name") || "Ponle nombre",
         mark: val("biz-name") ? "ok" : "todo",
       },
       productos: products,
       pagos: required("payments", "biz-payments"),
       envios: required("delivery", "biz-delivery"),
-      horario: required("location", "biz-hours"),
-      estilo: { sub: aiRowText(val("biz-tone")) || "Tono y lo que no debe decir", mark: val("biz-tone") || val("biz-restrictions") ? "ok" : "" },
-      promociones: { sub: aiRowText(val("biz-promotions")) || "Para negociar mejor", mark: val("biz-promotions") ? "ok" : "" },
-      temporada: { sub: aiRowText(val("biz-seasonal")) || "Qué ofrecer según la fecha", mark: val("biz-seasonal") ? "ok" : "" },
+      horario: location,
+      estilo: { sub: val("biz-tone") || val("biz-restrictions") ? "Listo" : "Tono y lo que no debe decir", mark: val("biz-tone") || val("biz-restrictions") ? "ok" : "" },
+      promociones: { sub: val("biz-promotions") ? "Listo" : "Para negociar mejor", mark: val("biz-promotions") ? "ok" : "" },
+      temporada: { sub: val("biz-seasonal") ? "Listo" : "Qué ofrecer según la fecha", mark: val("biz-seasonal") ? "ok" : "" },
       disponibilidad: {
-        sub: [
-          state.siteConnection?.connected ? "Tu página conectada" : "",
-          calendars ? `${calendars} ${calendars === 1 ? "calendario" : "calendarios"}` : "",
-        ].filter(Boolean).join(" · ") || "Fechas libres y ocupadas",
-        mark: calendars || state.siteConnection?.connected ? "ok" : "",
+        sub: calendars ? `${calendars} ${calendars === 1 ? "calendario" : "calendarios"}` : "Booking, Airbnb o Google",
+        mark: calendars ? "ok" : "",
       },
+      pagina: {
+        sub: state.siteConnection?.allowed === false
+          ? "Va en el plan Pro"
+          : state.siteConnection?.connected
+            ? "Tu página conectada"
+            : "La IA ve los cambios de tu página",
+        mark: state.siteConnection?.connected ? "ok" : "",
+      },
+      cambio: { sub: "El cambio o lo que te pasa", mark: "" },
       probar: { sub: "Escríbele como si fueras un cliente", mark: tips.some((t) => t.action === "try-ai") ? "tip" : "" },
       respuestas: { sub: openQ ? `${openQ} por responder` : "Nada pendiente", mark: openQ ? "count" : "", count: openQ },
       flujos: {
@@ -5370,6 +5983,7 @@
     const deliveryRow = panel.querySelector('[data-ai-open="envios"]');
     if (r && !item("delivery")) $("ai-optional-group")?.after(deliveryRow);
     else panel.querySelector('[data-ai-open="horario"]')?.before(deliveryRow);
+    panel.querySelector('[data-ai-open="cambio"]')?.classList.toggle("hidden", !state.canManageGlobal);
     for (const [name, row] of Object.entries(rows)) setSplitRow(panel, name, row.sub, row.mark, row.count);
     const ready = !r || r.ready;
     const status = $("ai-list-status");
@@ -5380,6 +5994,7 @@
       $("ai-list-bar").style.width = `${Math.round((r.done / Math.max(1, r.total)) * 100)}%`;
     }
     panel.classList.toggle("is-ready", ready);
+    fitBizTextareas(panel);
   }
 
   const PHOTO_WORDS = /fot|imag|pic|se ve|luce/i;
@@ -5592,14 +6207,14 @@
     const btn = $("alert-add-btn");
     if (!btn) return;
     const count = document.querySelectorAll("#alert-recipients .alert-recipient").length;
-    btn.classList.toggle("hidden", count >= MAX_ALERT_RECIPIENTS);
+    btn.classList.toggle("hidden", count >= alertRecipientLimit);
     btn.disabled = !state.canManageGlobal;
   }
 
   function addAlertRecipient() {
     if (!state.canManageGlobal) return;
     const current = readAlertRecipients();
-    if (current.length >= MAX_ALERT_RECIPIENTS) return;
+    if (current.length >= alertRecipientLimit) return;
     renderAlertRecipients([...current, { name: "", phone: "", scope: current.length ? "sales" : "all" }]);
     const names = document.querySelectorAll("#alert-recipients .alert-name");
     names[names.length - 1]?.focus();
@@ -5640,6 +6255,10 @@
   }
 
   function fillInterestAlert(cfg) {
+    const limit = Number(cfg?.max_recipients);
+    alertRecipientLimit = Number.isFinite(limit) && limit > 0 ? limit : MAX_ALERT_RECIPIENTS;
+    const hint = document.querySelector("#alerts-card .ai-field-hint");
+    if (hint) hint.textContent = `Con indicativo. Hasta ${alertRecipientLimit}: tú, el encargado o quienes despachan.`;
     renderAlertRecipients(cfg?.recipients || []);
     $("alert-warning").textContent = cfg?.warning || "";
     $("alert-warning").classList.toggle("hidden", !cfg?.warning);
@@ -5806,6 +6425,80 @@
     stopSkel();
     state.productsLoaded = true;
     renderProducts();
+    await loadShopify();
+  }
+
+  async function loadShopify() {
+    if (!state.canManageGlobal) {
+      $("shopify-connect")?.classList.add("hidden");
+      return;
+    }
+    $("shopify-connect")?.classList.remove("hidden");
+    try {
+      state.shopify = await api("/shopify");
+    } catch {
+      state.shopify = null;
+    }
+    renderShopify();
+  }
+
+  function renderShopify() {
+    const conn = state.shopify;
+    const allowed = !!conn?.allowed;
+    const connected = !!conn?.connected;
+    $("shopify-plan-note")?.classList.toggle("hidden", allowed || !conn);
+    $("shopify-connect-form")?.classList.toggle("hidden", !allowed || connected);
+    $("shopify-connected")?.classList.toggle("hidden", !connected);
+    if (!connected) return;
+    $("shopify-connected-name").textContent = conn.shop_name || conn.shop || "Tu tienda";
+    $("shopify-connected-state").textContent = conn.status === "ok" ? "· Conectada" : "· Hay que revisarla";
+    const count = Number(conn.product_count || 0);
+    $("shopify-connected-note").textContent = conn.last_error
+      || (count === 1 ? "La IA ya ve 1 producto de Shopify, con su precio y su stock." : `La IA ya ve ${count} productos de Shopify, con su precio y su stock.`);
+  }
+
+  async function connectShopify() {
+    const status = $("shopify-status");
+    const shop = $("shopify-shop").value.trim();
+    const token = $("shopify-token").value.trim();
+    if (!shop || !token) {
+      status.textContent = "Pega el dominio de la tienda y el token de la app.";
+      return;
+    }
+    status.textContent = "Conectando con Shopify…";
+    try {
+      state.shopify = await api("/shopify/connect", { method: "POST", body: JSON.stringify({ shop, token }) }, 45000);
+      $("shopify-token").value = "";
+      status.textContent = "Tienda conectada. El catálogo ya quedó en Inventario.";
+      renderShopify();
+      await loadProducts();
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  }
+
+  async function syncShopify() {
+    const status = $("shopify-status");
+    status.textContent = "Actualizando el catálogo…";
+    try {
+      state.shopify = await api("/shopify/sync", { method: "POST" }, 45000);
+      status.textContent = "Catálogo actualizado.";
+      renderShopify();
+      await loadProducts();
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  }
+
+  async function disconnectShopify() {
+    if (!confirm("¿Desconectar Shopify? Los productos que ya están en Inventario se quedan.")) return;
+    try {
+      state.shopify = await api("/shopify", { method: "DELETE" });
+      $("shopify-status").textContent = "Desconectado.";
+      renderShopify();
+    } catch (err) {
+      $("shopify-status").textContent = err.message;
+    }
   }
 
   async function loadOrders() {
@@ -5816,10 +6509,15 @@
     }
     try {
       state.orders = await api("/orders");
+      if (state.subscription?.quotes_allowed) {
+        state.salesDocs = await api("/sales-documents").catch(() => state.salesDocs);
+      }
+      state.siigo = await api("/siigo").catch(() => state.siigo);
     } catch {
       state.orders = state.orders || [];
     }
     renderOrders();
+    renderSiigo();
   }
 
   function setOrdersStatus(text) {
@@ -5844,12 +6542,27 @@
     const chat = o.conversation_id
       ? `<button type="button" class="btn ghost small" data-order-chat="${o.conversation_id}">Ver chat</button>`
       : "";
+    const receipt = quotesAllowed() && (o.status === "ready" || o.status === "dispatched")
+      ? `<button type="button" class="btn ghost small" data-order-receipt="${o.id}">${receiptForOrder(o.id) ? "Ver recibo" : "Emitir recibo"}</button>`
+      : "";
+    const invoice = invoiceForOrder(o.id);
+    const paid = o.status === "ready" || o.status === "dispatched";
+    const siigoReady = !!state.siigo?.allowed && !!state.siigo?.connected;
+    const invoiceBtn = state.canWrite && paid && siigoReady
+      ? `<button type="button" class="btn ghost small" data-order-invoice="${o.id}">${invoice ? "Ver factura" : "Emitir factura"}</button>`
+      : "";
     let actions = chat;
     if (state.canWrite && o.status === "ready") {
-      actions = `<button type="button" class="btn primary small" data-order-dispatch="${o.id}">Marcar despachado</button>${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
+      actions = `<button type="button" class="btn primary small" data-order-dispatch="${o.id}">Marcar despachado</button>${receipt}${invoiceBtn}${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
     } else if (state.canWrite && o.status === "pending") {
       actions = `<button type="button" class="btn ghost small" data-order-paid="${o.id}">Ya pagó</button>${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
+    } else if (receipt || invoiceBtn) {
+      actions = `${receipt}${invoiceBtn}${chat}`;
     }
+    const stampClass = invoice?.stamp_status === "Accepted" ? " is-ok" : invoice?.stamp_status === "Rejected" ? " is-bad" : "";
+    const stamp = invoice
+      ? `<p class="order-stamp${stampClass}">${escapeHtml(invoice.number || "Factura")} · ${escapeHtml(invoice.stamp_label || "")}</p>`
+      : "";
     return `
       <article class="order-card${o.status === "cancelled" ? " is-cancelled" : ""}" data-order-id="${o.id}">
         <header class="order-head">
@@ -5858,6 +6571,7 @@
         </header>
         <p class="order-who">${escapeHtml(who)}${o.contact_phone && o.contact_phone !== who ? ` · ${escapeHtml(o.contact_phone)}` : ""} ${proof}</p>
         ${rows ? `<dl class="order-details">${rows}</dl>` : ""}
+        ${stamp}
         <div class="order-dispatch hidden">
           <input type="text" maxlength="120" placeholder="Número de guía (opcional)" />
           <label><input type="checkbox" checked /> Avisarle al cliente por WhatsApp</label>
@@ -5866,6 +6580,7 @@
             <button type="button" class="btn ghost small" data-order-back>Volver</button>
           </div>
         </div>
+        <div class="order-invoice hidden">${invoiceFormHtml(o, invoice)}</div>
         <div class="alert-actions order-actions">${actions}</div>
       </article>`;
   }
@@ -5886,6 +6601,9 @@
     setSplitRow(panel, "ready", null, groups.ready.length ? "count" : "", groups.ready.length);
     setSplitRow(panel, "pending", null, groups.pending.length ? "count" : "", groups.pending.length);
     setSplitRow(panel, "done", groups.done.length ? `${groups.done.length} en el último mes` : "Los del último mes");
+    const siigo = state.siigo;
+    const siigoSub = !siigo ? "Factura electrónica" : !siigo.allowed ? "Va en el plan Escala" : siigo.connected ? "Conectado" : "Sin conectar";
+    setSplitRow(panel, "siigo", siigoSub, siigo?.allowed && !siigo.connected ? "todo" : "");
     pickOrdersPane();
     const badge = $("orders-badge");
     badge.textContent = String(groups.ready.length);
@@ -5931,7 +6649,8 @@
 
   function syncOrdersTab() {
     const sells = Boolean(state.aiProfile?.payment_methods);
-    $("mode-orders").classList.toggle("hidden", !sells && !(state.orders || []).length);
+    const siigo = state.subscription?.siigo_allowed === true;
+    $("mode-orders").classList.toggle("hidden", !sells && !(state.orders || []).length && !siigo);
   }
 
   async function updateOrder(id, payload) {
@@ -5978,6 +6697,21 @@
       });
     } else if (btn.dataset.orderPaid) {
       updateOrder(btn.dataset.orderPaid, { status: "ready" });
+    } else if (btn.dataset.orderReceipt) {
+      issueOrderReceipt(btn.dataset.orderReceipt);
+    } else if (btn.dataset.orderInvoice) {
+      openOrderInvoice(card, btn.dataset.orderInvoice);
+    } else if (btn.hasAttribute("data-invoice-back")) {
+      card.querySelector(".order-invoice")?.classList.add("hidden");
+      card.querySelector(".order-actions")?.classList.remove("hidden");
+    } else if (btn.dataset.invoiceConfirm) {
+      emitOrderInvoice(card, btn.dataset.invoiceConfirm);
+    } else if (btn.dataset.invoicePdf) {
+      openSiigoPdf(btn.dataset.invoicePdf);
+    } else if (btn.dataset.invoiceRefresh) {
+      refreshOrderInvoice(btn.dataset.invoiceRefresh);
+    } else if (btn.dataset.invoiceSend) {
+      sendOrderInvoice(btn.dataset.invoiceSend, card?.dataset.orderId);
     } else if (btn.dataset.orderCancel) {
       const orderId = btn.dataset.orderCancel;
       askConfirm({
@@ -5986,6 +6720,566 @@
         confirmLabel: "Cancelar pedido",
         danger: true,
       }).then((yes) => yes && updateOrder(orderId, { status: "cancelled" }));
+    }
+  }
+
+  function invoiceForOrder(orderId) {
+    return (state.siigo?.invoices || []).find((row) => row.order_id === orderId) || null;
+  }
+
+  function orderAmount(order) {
+    const digits = String(order?.total || "").replace(/\D/g, "");
+    return digits && digits.length <= 9 ? Number(digits) : "";
+  }
+
+  function optionList(rows, valueKey, labelKey, selected) {
+    return (rows || []).map((row) => {
+      const value = row[valueKey];
+      const label = row[labelKey] || value;
+      return `<option value="${escapeHtml(String(value))}"${String(value) === String(selected ?? "") ? " selected" : ""}>${escapeHtml(String(label))}</option>`;
+    }).join("");
+  }
+
+  function invoiceFormHtml(order, invoice) {
+    if (invoice) {
+      const send = order.conversation_id
+        ? `<button type="button" class="btn ghost small" data-invoice-send="${invoice.id}">Enviar por WhatsApp</button>`
+        : "";
+      return `
+        <p class="muted small">${escapeHtml(invoice.stamp_error || invoice.stamp_label || "Factura en Siigo")}</p>
+        <div class="alert-actions">
+          <button type="button" class="btn primary small" data-invoice-pdf="${invoice.id}">Abrir PDF</button>
+          ${send}
+          <button type="button" class="btn ghost small" data-invoice-refresh="${invoice.id}">Actualizar estado</button>
+          <button type="button" class="btn ghost small" data-invoice-back>Volver</button>
+        </div>`;
+    }
+    const conn = state.siigo || {};
+    const defaults = conn.defaults || {};
+    const cities = optionList(conn.cities, "code", "name", "11001");
+    const products = optionList(conn.products, "code", "name", defaults.product_code);
+    const amount = orderAmount(order);
+    return `
+      <label class="ai-field"><span>Documento</span>
+        <select data-invoice-id-type>
+          <option value="13">Cédula</option>
+          <option value="31">NIT</option>
+        </select>
+      </label>
+      <label class="ai-field"><span>Número</span><input type="text" data-invoice-id maxlength="32" inputmode="numeric" placeholder="Cédula o NIT" /></label>
+      <label class="ai-field"><span>Nombre o razón social</span><input type="text" data-invoice-name maxlength="120" value="${escapeHtml(order.customer || order.contact_name || "")}" /></label>
+      <label class="ai-field"><span>Apellido</span><input type="text" data-invoice-last maxlength="80" placeholder="Si es cédula" /></label>
+      <label class="ai-field"><span>Dirección</span><input type="text" data-invoice-address maxlength="256" value="${escapeHtml(order.delivery || "")}" /></label>
+      <label class="ai-field"><span>Ciudad</span><select data-invoice-city>${cities}</select></label>
+      <label class="ai-field"><span>Producto en Siigo</span><select data-invoice-product>${products}</select></label>
+      <label class="ai-field"><span>Valor pagado</span><input type="number" data-invoice-amount min="1" step="1" value="${amount}" /></label>
+      <label><input type="checkbox" data-invoice-paid /> Confirmo que el pago sí me llegó</label>
+      <div class="alert-actions">
+        <button type="button" class="btn primary small" data-invoice-confirm="${order.id}">Emitir factura en Siigo</button>
+        <button type="button" class="btn ghost small" data-invoice-back>Volver</button>
+      </div>`;
+  }
+
+  function fillSelect(id, rows, valueKey, labelKey, selected, emptyLabel) {
+    const el = $(id);
+    if (!el) return;
+    const empty = emptyLabel ? `<option value="">${escapeHtml(emptyLabel)}</option>` : "";
+    el.innerHTML = empty + optionList(rows, valueKey, labelKey, selected);
+  }
+
+  function renderSiigo() {
+    const conn = state.siigo;
+    const owner = !!state.canManageGlobal;
+    const allowed = !!conn?.allowed;
+    const connected = !!conn?.connected;
+    $("siigo-plan-note")?.classList.toggle("hidden", allowed || !conn);
+    $("siigo-connect-form")?.classList.toggle("hidden", !owner || !allowed || connected);
+    $("siigo-connected")?.classList.toggle("hidden", !connected);
+    $("siigo-agent-note")?.classList.toggle("hidden", owner || connected || !allowed);
+    $("siigo-defaults")?.classList.toggle("hidden", !owner);
+    $("siigo-refresh")?.classList.toggle("hidden", !owner);
+    $("siigo-disconnect")?.classList.toggle("hidden", !owner);
+    if (!connected) return;
+    $("siigo-connected-name").textContent = conn.username || "Siigo";
+    $("siigo-connected-state").textContent = conn.status === "ok" ? "· Conectado" : "· Hay que revisarlo";
+    const products = (conn.products || []).length;
+    $("siigo-connected-note").textContent = conn.last_error
+      || (products === 1 ? "Hay 1 producto en Siigo para facturar." : `Hay ${products} productos en Siigo para facturar.`);
+    if (!owner) return;
+    const defaults = conn.defaults || {};
+    fillSelect("siigo-document", conn.document_types, "id", "name", defaults.document_id);
+    fillSelect("siigo-seller", conn.sellers, "id", "name", defaults.seller_id);
+    fillSelect("siigo-payment", conn.payment_types, "id", "name", defaults.payment_id);
+    fillSelect("siigo-tax", conn.taxes, "id", "name", defaults.tax_id, "Sin impuesto");
+    fillSelect("siigo-product", conn.products, "code", "name", defaults.product_code);
+  }
+
+  async function connectSiigo() {
+    const status = $("siigo-status");
+    const username = $("siigo-username").value.trim();
+    const accessKey = $("siigo-access-key").value.trim();
+    if (!username || !accessKey) {
+      status.textContent = "Pega el usuario y la llave de Siigo.";
+      return;
+    }
+    status.textContent = "Conectando con Siigo…";
+    try {
+      state.siigo = await api("/siigo/connect", { method: "POST", body: JSON.stringify({ username, access_key: accessKey }) }, 45000);
+      $("siigo-access-key").value = "";
+      status.textContent = "Siigo quedó conectado. Revisa el comprobante, el vendedor y el producto.";
+      renderSiigo();
+      renderOrders();
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  }
+
+  async function refreshSiigo() {
+    const status = $("siigo-status");
+    status.textContent = "Actualizando desde Siigo…";
+    try {
+      state.siigo = await api("/siigo/refresh", { method: "POST" }, 45000);
+      status.textContent = "Datos de Siigo actualizados.";
+      renderSiigo();
+      renderOrders();
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  }
+
+  async function saveSiigoDefaults() {
+    const status = $("siigo-status");
+    status.textContent = "Guardando…";
+    try {
+      const tax = $("siigo-tax").value;
+      state.siigo = await api("/siigo/defaults", {
+        method: "PUT",
+        body: JSON.stringify({
+          document_id: Number($("siigo-document").value) || null,
+          seller_id: Number($("siigo-seller").value) || null,
+          payment_id: Number($("siigo-payment").value) || null,
+          tax_id: tax ? Number(tax) : null,
+          product_code: $("siigo-product").value,
+        }),
+      });
+      status.textContent = "Datos de la factura guardados.";
+      renderSiigo();
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  }
+
+  async function disconnectSiigo() {
+    if (!confirm("¿Desconectar Siigo? Las facturas que ya emitiste se quedan en Siigo.")) return;
+    try {
+      state.siigo = await api("/siigo", { method: "DELETE" });
+      $("siigo-status").textContent = "Desconectado.";
+      renderSiigo();
+      renderOrders();
+    } catch (err) {
+      $("siigo-status").textContent = err.message;
+    }
+  }
+
+  function openOrderInvoice(card, orderId) {
+    if (!card) return;
+    const box = card.querySelector(".order-invoice");
+    const order = (state.orders || []).find((row) => row.id === orderId);
+    if (!box || !order) return;
+    box.innerHTML = invoiceFormHtml(order, invoiceForOrder(orderId));
+    box.classList.remove("hidden");
+    card.querySelector(".order-actions")?.classList.add("hidden");
+    box.querySelector("[data-invoice-id]")?.focus();
+  }
+
+  async function emitOrderInvoice(card, orderId) {
+    const box = card?.querySelector(".order-invoice");
+    if (!box) return;
+    if (!box.querySelector("[data-invoice-paid]")?.checked) {
+      setOrdersStatus("Confirma que el pago sí te llegó antes de emitir la factura.");
+      return;
+    }
+    setOrdersStatus("Emitiendo la factura en Siigo…");
+    try {
+      const saved = await api("/siigo/invoices", {
+        method: "POST",
+        body: JSON.stringify({
+          order_id: orderId,
+          payment_confirmed: true,
+          id_type: box.querySelector("[data-invoice-id-type]")?.value || "13",
+          identification: box.querySelector("[data-invoice-id]")?.value.trim() || "",
+          name: box.querySelector("[data-invoice-name]")?.value.trim() || "",
+          last_name: box.querySelector("[data-invoice-last]")?.value.trim() || "",
+          address: box.querySelector("[data-invoice-address]")?.value.trim() || "",
+          city_code: box.querySelector("[data-invoice-city]")?.value || "11001",
+          product_code: box.querySelector("[data-invoice-product]")?.value || "",
+          amount_cop: Number(box.querySelector("[data-invoice-amount]")?.value || 0),
+          tax_id: state.siigo?.defaults?.tax_id || null,
+        }),
+      }, 45000);
+      state.siigo = state.siigo || { invoices: [] };
+      state.siigo.invoices = [saved, ...(state.siigo.invoices || []).filter((row) => row.id !== saved.id)];
+      setOrdersStatus(`${saved.number || "Factura"} · ${saved.stamp_label || "En Siigo"}`);
+      renderOrders();
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudo emitir la factura.");
+    }
+  }
+
+  async function openSiigoPdf(id) {
+    try {
+      const res = await fetch(`${API}/siigo/invoices/${id}/pdf`, { credentials: "include" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || "No se pudo abrir el PDF.");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudo abrir el PDF.");
+    }
+  }
+
+  async function refreshOrderInvoice(id) {
+    setOrdersStatus("Consultando la DIAN…");
+    try {
+      const saved = await api(`/siigo/invoices/${id}/refresh`, { method: "POST" }, 45000);
+      state.siigo.invoices = (state.siigo.invoices || []).map((row) => (row.id === saved.id ? saved : row));
+      setOrdersStatus(`${saved.number || "Factura"} · ${saved.stamp_label || ""}`);
+      renderOrders();
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudo actualizar la factura.");
+    }
+  }
+
+  async function sendOrderInvoice(invoiceId, orderId) {
+    const order = (state.orders || []).find((row) => row.id === orderId);
+    if (!order?.conversation_id) {
+      setOrdersStatus("Ese pedido no tiene un chat para enviar la factura.");
+      return;
+    }
+    const yes = await askConfirm({
+      title: "¿Enviar la factura al cliente?",
+      text: "Se manda el PDF de Siigo por WhatsApp.",
+      confirmLabel: "Enviar factura",
+    });
+    if (!yes) return;
+    setOrdersStatus("Enviando la factura…");
+    try {
+      await api(`/siigo/invoices/${invoiceId}/send`, {
+        method: "POST",
+        body: JSON.stringify({ conversation_id: order.conversation_id }),
+      }, 45000);
+      setOrdersStatus("Factura enviada.");
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudo enviar la factura.");
+    }
+  }
+
+  function quotesAllowed() {
+    if (state.salesDocs?.allowed === false) return false;
+    return state.subscription?.quotes_allowed === true;
+  }
+
+  function receiptForOrder(orderId) {
+    return (state.salesDocs?.documents || []).find((doc) => doc.kind === "receipt" && doc.order_id === orderId) || null;
+  }
+
+  function quoteMoney(amount) {
+    return `$ ${Number(amount || 0).toLocaleString("es-CO")}`;
+  }
+
+  function quoteChatLabel(conv) {
+    return conv.display_name || conv.contact_name || conv.display_phone || conv.contact_phone || "Chat";
+  }
+
+  function quoteLineHtml(line = {}) {
+    const products = (state.products || []).filter((p) => p.price_cop);
+    const options = products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
+    return `<div class="quote-line">
+      <label class="quote-line-name">Producto o servicio
+        <input type="text" class="quote-line-name-input" maxlength="120" value="${escapeHtml(line.name || "")}" placeholder="Lo que cotizas" />
+        ${options ? `<select class="quote-line-product"><option value="">Del inventario</option>${options}</select>` : ""}
+      </label>
+      <label>Cant.
+        <input type="number" class="quote-line-qty" min="1" max="9999" value="${Number(line.qty || 1)}" />
+      </label>
+      <label>Precio
+        <input type="number" class="quote-line-price" min="0" step="1" value="${Number(line.unit_price_cop || 0)}" />
+      </label>
+      <button type="button" class="btn ghost small quote-line-remove">Quitar</button>
+    </div>`;
+  }
+
+  function readQuoteLines() {
+    return [...document.querySelectorAll("#quote-lines .quote-line")].map((row) => ({
+      name: row.querySelector(".quote-line-name-input").value.trim(),
+      qty: Number(row.querySelector(".quote-line-qty").value || 1),
+      unit_price_cop: Number(row.querySelector(".quote-line-price").value || 0),
+      detail: "",
+    })).filter((line) => line.name);
+  }
+
+  function refreshQuoteTotal() {
+    const total = readQuoteLines().reduce((sum, line) => sum + line.qty * line.unit_price_cop, 0);
+    $("quote-total").textContent = `Total ${quoteMoney(total)}`;
+    renderQuotePreview();
+  }
+
+  function quoteDateEs(value) {
+    const raw = value instanceof Date ? value : new Date(`${String(value || "").slice(0, 10)}T12:00:00`);
+    if (Number.isNaN(raw.getTime())) return "";
+    const months = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+    return `${raw.getDate()} de ${months[raw.getMonth()]} de ${raw.getFullYear()}`;
+  }
+
+  function quotePreviewLines() {
+    const rows = [...document.querySelectorAll("#quote-lines .quote-line")].map((row) => ({
+      name: row.querySelector(".quote-line-name-input").value.trim(),
+      qty: Number(row.querySelector(".quote-line-qty").value || 1),
+      unit_price_cop: Number(row.querySelector(".quote-line-price").value || 0),
+    }));
+    return rows.filter((line) => line.name || line.unit_price_cop);
+  }
+
+  function quotePayload() {
+    return {
+      client_name: $("quote-client").value.trim(),
+      client_phone: $("quote-phone").value.trim(),
+      conversation_id: $("quote-chat").value || null,
+      valid_days: Number($("quote-days").value || 8),
+      notes: $("quote-notes").value.trim(),
+      items: readQuoteLines(),
+    };
+  }
+
+  function quotePreviewKind() {
+    return $("quote-model-receipt")?.checked ? "receipt" : "quote";
+  }
+
+  function syncQuoteDraftUi() {
+    const draft = state.quoteDraft;
+    const receiptView = quotePreviewKind() === "receipt";
+    const save = $("quote-save-btn");
+    if (save) save.textContent = draft ? "Guardar cambios" : "Guardar cotización";
+    $("quote-new-btn")?.classList.toggle("hidden", !draft);
+    $("quote-open-pdf")?.classList.toggle("hidden", !draft || receiptView);
+    $("quote-send")?.classList.toggle("hidden", !draft || !state.canWrite || receiptView);
+  }
+
+  function resetQuoteForm() {
+    state.quoteDraft = null;
+    $("quote-form").reset();
+    $("quote-days").value = "8";
+    $("quote-lines").innerHTML = quoteLineHtml();
+    fillQuoteChats();
+    $("quote-form-status").textContent = "";
+    refreshQuoteTotal();
+    syncQuoteDraftUi();
+  }
+
+  function quoteBrand() {
+    const saved = state.salesDocs?.business || {};
+    const nameField = $("quote-brand-name");
+    const typed = nameField ? nameField.value.trim() : "";
+    return {
+      name: typed || saved.name || state.tenant?.business_name || "Negocio",
+      tagline: $("quote-tagline") ? $("quote-tagline").value.trim() : (saved.tagline || ""),
+      nit: $("quote-nit") ? $("quote-nit").value.trim() : (saved.nit || ""),
+      phone: $("quote-biz-phone") ? $("quote-biz-phone").value.trim() : (saved.phone || ""),
+      address: $("quote-address") ? $("quote-address").value.trim() : (saved.address || ""),
+      logo: saved.logo || "",
+    };
+  }
+
+  function renderQuotePreview() {
+    const preview = $("quote-preview");
+    if (!preview) return;
+    const biz = quoteBrand();
+    const draft = state.quoteDraft;
+    const business = biz.name || state.tenant?.business_name || "Negocio";
+    const contact = [biz.nit ? `NIT ${biz.nit}` : "", biz.phone, biz.address].filter(Boolean).join(" · ");
+    const stamp = state.quoteLogoStamp || "";
+    const logo = biz.logo ? `<img src="${escapeHtml(biz.logo)}${stamp ? `?t=${stamp}` : ""}" alt="" />` : "";
+    const days = Math.min(90, Math.max(1, Number($("quote-days")?.value || 8)));
+    const until = new Date();
+    until.setDate(until.getDate() + days);
+    const lines = quotePreviewLines();
+    const total = lines.reduce((sum, line) => sum + line.qty * line.unit_price_cop, 0);
+    const client = $("quote-client")?.value.trim() || "Cliente";
+    const phone = $("quote-phone")?.value.trim() || "";
+    const notes = $("quote-notes")?.value.trim() || "";
+    const rows = (lines.length ? lines : [{ name: "Lo que cotizas", qty: 1, unit_price_cop: 0 }]).map((line) => {
+      const qty = Math.max(1, Number(line.qty || 1));
+      const unit = Number(line.unit_price_cop || 0);
+      return `<tr>
+        <td>${escapeHtml(line.name || "Ítem")}</td>
+        <td>${qty}</td>
+        <td>${unit ? escapeHtml(quoteMoney(unit)) : "—"}</td>
+        <td>${unit ? escapeHtml(quoteMoney(qty * unit)) : "—"}</td>
+      </tr>`;
+    }).join("");
+    const receipt = quotePreviewKind() === "receipt";
+    preview.classList.toggle("is-receipt", receipt);
+    preview.innerHTML = `
+      <header class="quote-sheet-head">
+        <div class="quote-sheet-brand">
+          ${logo}
+          <div>
+            <strong>${escapeHtml(business)}</strong>
+            ${biz.tagline ? `<em>${escapeHtml(biz.tagline)}</em>` : ""}
+          </div>
+        </div>
+        <span class="quote-sheet-kind">${receipt ? "RECIBO" : "COTIZACIÓN"}<small>${receipt ? "" : escapeHtml(draft?.number || "")}</small>${receipt ? `<b class="quote-sheet-paid">PAGADO</b>` : ""}</span>
+      </header>
+      <div class="quote-sheet-body">
+        ${contact ? `<p class="quote-sheet-contact">${escapeHtml(contact)}</p>` : ""}
+        <hr class="quote-sheet-rule" />
+        <div class="quote-sheet-meta">
+          <div><small>Fecha</small><b>${escapeHtml(quoteDateEs(receipt ? new Date() : (draft?.created_at || new Date())))}</b></div>
+          <div><small>${receipt ? "Pago" : "Válida hasta"}</small><b>${escapeHtml(receipt ? "Confirmado" : quoteDateEs(until))}</b></div>
+        </div>
+        <div class="quote-sheet-client">
+          <small>${receipt ? "Recibido de" : "Preparada para"}</small>
+          <strong>${escapeHtml(client)}</strong>
+          ${phone ? `<span>${escapeHtml(phone)}</span>` : ""}
+        </div>
+        <table>
+          <thead><tr><th>Descripción</th><th>Cant.</th><th>Valor</th><th>Total</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <p class="quote-sheet-total"><span>${receipt ? "Total pagado" : "TOTAL"}</span><span>${total ? escapeHtml(quoteMoney(total)) : "Por confirmar"}</span></p>
+        ${notes ? `<div class="quote-sheet-notes"><small>Notas</small><p>${escapeHtml(notes)}</p></div>` : ""}
+        <footer class="quote-sheet-foot">
+          <span>${receipt ? "Comprobante de pago. No reemplaza la factura electrónica." : "Propuesta comercial. Los precios valen hasta la fecha indicada. No es una factura."}</span>
+          <span>${escapeHtml(business)}</span>
+        </footer>
+      </div>`;
+    syncQuoteDraftUi();
+  }
+
+  function fillQuoteChats() {
+    const select = $("quote-chat");
+    const current = select.value;
+    const chats = state.conversations || [];
+    select.innerHTML = `<option value="">Elegir después</option>` + chats.map((c) =>
+      `<option value="${c.id}">${escapeHtml(quoteChatLabel(c))}</option>`
+    ).join("");
+    if ([...select.options].some((opt) => opt.value === current)) select.value = current;
+  }
+
+  function renderQuoteLogo(biz) {
+    const preview = $("quote-logo-preview");
+    const remove = $("quote-logo-remove");
+    const hasLogo = !!biz?.logo;
+    if (preview) {
+      preview.classList.toggle("hidden", !hasLogo);
+      if (hasLogo) preview.src = `${biz.logo}?t=${state.quoteLogoStamp || "1"}`;
+    }
+    remove?.classList.toggle("hidden", !hasLogo);
+  }
+
+  function renderQuoteDocs() {
+    const docs = state.salesDocs?.documents || [];
+    const quotes = docs.filter((doc) => doc.kind === "quote");
+    const receipts = docs.filter((doc) => doc.kind === "receipt");
+    const card = (doc) => {
+      const chatOptions = (state.conversations || []).map((c) =>
+        `<option value="${c.id}" ${c.id === doc.conversation_id ? "selected" : ""}>${escapeHtml(quoteChatLabel(c))}</option>`
+      ).join("");
+      return `<article class="order-card" data-doc-id="${doc.id}">
+        <header class="order-head">
+          <strong>${escapeHtml(doc.number)} · ${escapeHtml(doc.client_name)}</strong>
+          <span class="muted small">${doc.kind === "receipt" ? "Recibo" : doc.status === "sent" ? "Cotización enviada" : "Cotización"}</span>
+        </header>
+        <p class="order-who">${escapeHtml(doc.total_cop ? quoteMoney(doc.total_cop) : (doc.total_label || "Sin total"))}</p>
+        <div class="quote-card-actions">
+          <button type="button" class="btn ghost small" data-doc-pdf="${doc.id}">Ver PDF</button>
+          ${state.canWrite ? `<select data-doc-chat="${doc.id}"><option value="">Chat</option>${chatOptions}</select>
+          <button type="button" class="btn primary small" data-doc-send="${doc.id}">Enviar por WhatsApp</button>` : ""}
+        </div>
+      </article>`;
+    };
+    $("quotes-list").innerHTML = quotes.map(card).join("");
+    $("receipts-list").innerHTML = receipts.map(card).join("");
+    $("quotes-empty").classList.toggle("hidden", quotes.length > 0);
+    $("receipts-empty").classList.toggle("hidden", receipts.length > 0);
+    const panel = $("quotes-panel");
+    setSplitRow(panel, "cotizaciones", null, quotes.length ? "count" : "", quotes.length);
+    setSplitRow(panel, "recibos", null, receipts.length ? "count" : "", receipts.length);
+  }
+
+  async function loadQuotesPanel() {
+    const panel = $("quotes-panel");
+    try {
+      if (!state.productsLoaded) {
+        state.products = await api("/products").catch(() => state.products || []);
+        state.productsLoaded = true;
+      }
+      state.salesDocs = await api("/sales-documents");
+    } catch (err) {
+      $("quotes-status").textContent = err.message || "No se pudo abrir el cotizador.";
+      return;
+    }
+    const allowed = state.salesDocs.allowed !== false;
+    $("quotes-list-status").textContent = allowed ? "Cotizaciones con tu marca." : "Va en el plan Pro";
+    panel.querySelectorAll(".ai-row").forEach((row) => row.classList.toggle("hidden", !allowed));
+    if (!allowed) {
+      openSplitPane(panel, "locked", { animate: false });
+      return;
+    }
+    const biz = state.salesDocs.business || {};
+    if ($("quote-brand-name")) $("quote-brand-name").value = biz.name || "";
+    if ($("quote-tagline")) $("quote-tagline").value = biz.tagline || "";
+    $("quote-nit").value = biz.nit || "";
+    $("quote-biz-phone").value = biz.phone || "";
+    $("quote-address").value = biz.address || "";
+    renderQuoteLogo(biz);
+    if (!$("quote-lines").children.length) $("quote-lines").insertAdjacentHTML("beforeend", quoteLineHtml());
+    fillQuoteChats();
+    refreshQuoteTotal();
+    renderQuoteDocs();
+    renderQuotePreview();
+    if (state.orders) renderOrders();
+  }
+
+  async function openSalesPdf(id) {
+    const res = await fetch(`${API}/sales-documents/${id}/pdf`, { credentials: "include" });
+    if (!res.ok) throw new Error("No se pudo abrir el PDF.");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  async function issueOrderReceipt(orderId) {
+    const existing = receiptForOrder(orderId);
+    if (existing) {
+      switchPanelMode("quotes");
+      openSplitPane($("quotes-panel"), "recibos");
+      return;
+    }
+    const yes = await askConfirm({
+      title: "¿Ya te llegó el pago?",
+      text: "El recibo dice que el pago está confirmado. Úsalo solo si la plata sí entró.",
+      confirmLabel: "Emitir recibo",
+    });
+    if (!yes) return;
+    try {
+      const saved = await api("/sales-documents/receipts", {
+        method: "POST",
+        body: JSON.stringify({ order_id: orderId, payment_confirmed: true }),
+      });
+      state.salesDocs = state.salesDocs || { documents: [] };
+      state.salesDocs.documents = [saved, ...(state.salesDocs.documents || []).filter((doc) => doc.id !== saved.id)];
+      renderOrders();
+      switchPanelMode("quotes");
+      openSplitPane($("quotes-panel"), "recibos");
+      $("quotes-status").textContent = `Recibo ${saved.number} listo.`;
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudo emitir el recibo.");
     }
   }
 
@@ -6577,6 +7871,7 @@
   }
 
   async function loadSiteConnection() {
+    $("ai-site-row")?.classList.toggle("hidden", !state.canManageGlobal);
     if (!state.canManageGlobal) return;
     try {
       state.siteConnection = await api("/site-connection");
@@ -6589,9 +7884,11 @@
 
   function renderSiteConnection() {
     const conn = state.siteConnection;
+    const allowed = conn?.allowed !== false;
     const ok = !!conn?.connected && conn.status === "ok";
+    $("site-plan-note")?.classList.toggle("hidden", allowed);
     // Si se desconectó, se vuelve a mostrar el campo para conectarla de nuevo.
-    $("site-connect-form")?.classList.toggle("hidden", ok);
+    $("site-connect-form")?.classList.toggle("hidden", !allowed || ok);
     $("site-connected")?.classList.toggle("hidden", !conn?.connected);
     if (!conn?.connected) return;
     if (!$("site-connect-url").value) $("site-connect-url").value = conn.server_url ? new URL(conn.server_url).origin : "";
@@ -6645,7 +7942,7 @@
     const rest = params.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
     switchPanelMode("ai");
-    openAiPane("disponibilidad");
+    openAiPane("pagina");
     await loadSiteConnection();
     $("site-connect-status").textContent = result === "ok" ? "¡Listo! Tu página quedó conectada." : msg;
   }
@@ -6666,7 +7963,6 @@
     const list = $("availability-list");
     if (!list) return;
     list.innerHTML = items.map(availabilityItemHtml).join("");
-    list.closest("details").open = items.length > 0;
     if (!items.length) addAvailabilityRow();
   }
 
@@ -8757,13 +10053,214 @@
 
   $("mode-chats").addEventListener("click", () => switchPanelMode("chats"));
   $("mode-appointments").addEventListener("click", () => switchPanelMode("appointments"));
+  $("calendar-plan-btn")?.addEventListener("click", () => {
+    location.href = siteUrl("/mi-plan");
+  });
   $("mode-inventory").addEventListener("click", () => switchPanelMode("inventory"));
   $("mode-orders").addEventListener("click", () => switchPanelMode("orders"));
+  $("mode-quotes").addEventListener("click", () => switchPanelMode("quotes"));
   $("orders-panel").addEventListener("click", onOrdersClick);
+  $("quote-add-line").addEventListener("click", () => {
+    $("quote-lines").insertAdjacentHTML("beforeend", quoteLineHtml());
+    refreshQuoteTotal();
+  });
+  $("quote-form").addEventListener("input", refreshQuoteTotal);
+  $("quote-form").addEventListener("change", (e) => {
+    const select = e.target.closest(".quote-line-product");
+    if (select && select.value) {
+      const product = (state.products || []).find((p) => p.id === select.value);
+      const row = select.closest(".quote-line");
+      if (product && row) {
+        row.querySelector(".quote-line-name-input").value = product.name;
+        row.querySelector(".quote-line-price").value = product.price_cop || 0;
+      }
+    }
+    refreshQuoteTotal();
+  });
+  $("quote-lines").addEventListener("click", (e) => {
+    const btn = e.target.closest(".quote-line-remove");
+    if (!btn) return;
+    if ($("quote-lines").children.length === 1) return;
+    btn.closest(".quote-line").remove();
+    refreshQuoteTotal();
+  });
+  async function saveQuoteDraft() {
+    const payload = quotePayload();
+    const saved = state.quoteDraft
+      ? await api(`/sales-documents/${state.quoteDraft.id}`, { method: "PATCH", body: JSON.stringify(payload) })
+      : await api("/sales-documents", { method: "POST", body: JSON.stringify(payload) });
+    state.quoteDraft = saved;
+    state.salesDocs = state.salesDocs || { documents: [] };
+    state.salesDocs.documents = [saved, ...(state.salesDocs.documents || []).filter((doc) => doc.id !== saved.id)];
+    return saved;
+  }
+  $("quote-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const status = $("quote-form-status");
+    status.textContent = "Guardando…";
+    try {
+      const saved = await saveQuoteDraft();
+      await loadQuotesPanel();
+      openSplitPane($("quotes-panel"), "nueva", { animate: false });
+      status.textContent = `Cotización ${saved.number} lista. Ya la puedes mandar.`;
+      renderQuotePreview();
+    } catch (err) {
+      status.textContent = err.message || "No se pudo guardar.";
+    }
+  });
+  $("quote-new-btn").addEventListener("click", () => resetQuoteForm());
+  $("quote-open-pdf").addEventListener("click", async () => {
+    if (!state.quoteDraft) return;
+    try {
+      await openSalesPdf(state.quoteDraft.id);
+    } catch (err) {
+      $("quote-form-status").textContent = err.message || "No se pudo abrir el PDF.";
+    }
+  });
+  $("quote-send").addEventListener("click", async () => {
+    const status = $("quote-form-status");
+    const chat = $("quote-chat").value;
+    if (!chat) {
+      status.textContent = "Elige el chat al que se la mandas.";
+      return;
+    }
+    const btn = $("quote-send");
+    btn.disabled = true;
+    status.textContent = "Enviando…";
+    try {
+      const saved = await saveQuoteDraft();
+      const sent = await api(`/sales-documents/${saved.id}/send`, {
+        method: "POST",
+        body: JSON.stringify({ conversation_id: chat }),
+      }, 30000);
+      state.quoteDraft = sent;
+      await loadQuotesPanel();
+      openSplitPane($("quotes-panel"), "nueva", { animate: false });
+      status.textContent = "Enviada por WhatsApp.";
+      renderQuotePreview();
+    } catch (err) {
+      status.textContent = err.message || "No se pudo enviar.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("quote-assist-btn")?.addEventListener("click", async () => {
+    const status = $("quote-assist-status");
+    const text = $("quote-assist-text")?.value.trim() || "";
+    if (!text) {
+      status.textContent = "Escribe qué hay que cotizar.";
+      return;
+    }
+    status.textContent = "Armando la cotización…";
+    try {
+      const draft = await api("/sales-documents/assist", {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }, 30000);
+      if (draft.client_name) $("quote-client").value = draft.client_name;
+      if (draft.notes) $("quote-notes").value = draft.notes;
+      $("quote-lines").innerHTML = (draft.items || []).map((line) => quoteLineHtml(line)).join("") || quoteLineHtml();
+      refreshQuoteTotal();
+      status.textContent = "Lista para revisar. El PDF está al lado.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo armar.";
+    }
+  });
+  $("quote-logo-file")?.addEventListener("change", async () => {
+    const input = $("quote-logo-file");
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const status = $("quote-identity-status");
+    status.textContent = "Subiendo el logo…";
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const saved = await api("/sales-documents/logo", { method: "POST", body }, 30000);
+      if (state.salesDocs) state.salesDocs.business = saved;
+      state.quoteLogoStamp = String(Date.now());
+      renderQuoteLogo(saved);
+      renderQuotePreview();
+      status.textContent = "Logo guardado. Sale en el PDF.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo subir el logo.";
+    } finally {
+      input.value = "";
+    }
+  });
+  $("quote-logo-remove")?.addEventListener("click", async () => {
+    const status = $("quote-identity-status");
+    try {
+      const saved = await api("/sales-documents/logo", { method: "DELETE" });
+      if (state.salesDocs) state.salesDocs.business = saved;
+      renderQuoteLogo(saved);
+      renderQuotePreview();
+      status.textContent = "Logo quitado.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo quitar el logo.";
+    }
+  });
+  ["quote-brand-name", "quote-tagline", "quote-nit", "quote-biz-phone", "quote-address"].forEach((id) => {
+    $(id)?.addEventListener("input", renderQuotePreview);
+  });
+  document.querySelectorAll('input[name="quote-model"]').forEach((input) => {
+    input.addEventListener("change", renderQuotePreview);
+  });
+  $("quote-identity-save").addEventListener("click", async () => {
+    const status = $("quote-identity-status");
+    status.textContent = "Guardando…";
+    try {
+      const saved = await api("/sales-documents/identity", {
+        method: "PUT",
+        body: JSON.stringify({
+          name: $("quote-brand-name").value.trim(),
+          tagline: $("quote-tagline").value.trim(),
+          nit: $("quote-nit").value.trim(),
+          phone: $("quote-biz-phone").value.trim(),
+          address: $("quote-address").value.trim(),
+        }),
+      });
+      if (state.salesDocs) state.salesDocs.business = saved;
+      status.textContent = "Datos guardados. Salen en el PDF.";
+      renderQuotePreview();
+    } catch (err) {
+      status.textContent = err.message || "No se pudieron guardar.";
+    }
+  });
+  $("quotes-panel").addEventListener("click", async (e) => {
+    const pdf = e.target.closest("[data-doc-pdf]");
+    const send = e.target.closest("[data-doc-send]");
+    if (!pdf && !send) return;
+    const id = (pdf || send).dataset.docPdf || send.dataset.docSend;
+    $("quotes-status").textContent = "";
+    try {
+      if (pdf) {
+        await openSalesPdf(id);
+        return;
+      }
+      const chat = $("quotes-panel").querySelector(`[data-doc-chat="${id}"]`)?.value;
+      if (!chat) {
+        $("quotes-status").textContent = "Elige el chat al que se la mandas.";
+        return;
+      }
+      send.disabled = true;
+      await api(`/sales-documents/${id}/send`, { method: "POST", body: JSON.stringify({ conversation_id: chat }) }, 30000);
+      $("quotes-status").textContent = "Enviada por WhatsApp.";
+      await loadQuotesPanel();
+    } catch (err) {
+      $("quotes-status").textContent = err.message || "No se pudo enviar.";
+    } finally {
+      if (send) send.disabled = false;
+    }
+  });
   $("mode-ai").addEventListener("click", () => switchPanelMode("ai"));
+  $("agenda-google-btn")?.addEventListener("click", () => showCalendarModal());
+  $("calendar-modal-close")?.addEventListener("click", hideCalendarModal);
+  $("calendar-modal-backdrop")?.addEventListener("click", hideCalendarModal);
+  $("calendar-connect-btn")?.addEventListener("click", () => connectAppointmentCalendar());
+  $("calendar-disconnect-btn")?.addEventListener("click", () => disconnectAppointmentCalendar());
+  $("calendar-meet")?.addEventListener("change", () => saveAppointmentCalendarMeet());
   $("schedule-save-btn")?.addEventListener("click", () => saveAppointmentSchedule());
   $("schedule-ai-booking")?.addEventListener("change", () => saveAppointmentSchedule());
-  $("schedule-reminders")?.addEventListener("change", () => saveAppointmentSchedule());
   $("appointments-prev-day")?.addEventListener("click", () => {
     loadAppointmentsDay(shiftDateISO(state.appointmentsDate, -1));
   });
@@ -8773,7 +10270,16 @@
   $("appointments-today-btn")?.addEventListener("click", () => {
     loadAppointmentsDay(formatDateISO(new Date()));
   });
+  $("appointments-slot-list")?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-appointments-retry]")) loadAppointmentsAgenda();
+  });
   $("appointments-add-btn")?.addEventListener("click", () => openAppointmentModal());
+  $("appointments-scope")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-scope]");
+    if (!btn) return;
+    state.appointmentsScope = btn.getAttribute("data-scope") || "day";
+    loadAppointmentsAgenda();
+  });
   $("appointment-form")?.addEventListener("submit", submitAppointmentForm);
   $("appointment-delete-btn")?.addEventListener("click", () => deleteCurrentAppointment());
   $("appointment-open-chat-btn")?.addEventListener("click", () => openAppointmentChat());
@@ -8791,18 +10297,27 @@
   });
   $("staff-modal-backdrop")?.addEventListener("click", hideStaffModal);
   $("biz-save-btn").addEventListener("click", () => saveAiSetup());
-  ["appointments-panel", "orders-panel"].forEach((id) => {
+  ["appointments-panel", "orders-panel", "quotes-panel"].forEach((id) => {
     $(id).addEventListener("click", (e) => {
       const open = e.target.closest("[data-ai-open]");
       if (open) {
         if (id === "orders-panel") ordersAutoPane = false;
         return openSplitPane($(id), open.dataset.aiOpen);
       }
-      if (e.target.closest(".ai-pane-back")) $(id).classList.remove("is-open");
+      if (e.target.closest(".ai-pane-back")) {
+        if (id === "quotes-panel" && $(id).dataset.pane === "nueva" && !isPhoneLayout()) {
+          $(id).dataset.pane = "";
+          $(id).querySelectorAll(".ai-pane").forEach((pane) => pane.classList.remove("active"));
+          $(id).querySelectorAll(".ai-row").forEach((row) => row.classList.remove("active"));
+          return;
+        }
+        $(id).classList.remove("is-open");
+      }
     });
   });
   $("ai-setup-panel").addEventListener("input", (e) => {
     if (!e.target.id?.startsWith("biz-")) return;
+    if (e.target.matches("textarea")) fitBizTextareas();
     setBizSaveStatus("Guardando…");
     scheduleBizAutosave();
   });
@@ -8812,7 +10327,11 @@
   window.addEventListener("beforeunload", flushBizAutosave);
 
   const TYPING_INPUT = 'textarea, [contenteditable="true"], input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=file], [type=range], [type=color])';
-  const phoneLayout = window.matchMedia("(max-width: 768px)");
+  const phoneLayout = window.matchMedia(PHONE_LAYOUT);
+  phoneLayout.addEventListener("change", () => {
+    if (!phoneLayout.matches || !state.activeId || state.panelMode !== "chats") return;
+    if (!history.state?.omitelChat) history.pushState({ omitelChat: true }, "");
+  });
   let keyboardTimer = null;
   document.addEventListener("focusin", (e) => {
     if (!phoneLayout.matches || !e.target.matches?.(TYPING_INPUT)) return;
@@ -8860,6 +10379,63 @@
     $("try-ai-status").textContent = "";
     renderTryAi();
   });
+  $("owner-coach-send")?.addEventListener("click", () => sendOwnerCoach());
+  $("owner-coach-apply")?.addEventListener("click", () => applyOwnerCoach());
+  $("owner-coach-undo")?.addEventListener("click", () => undoOwnerCoach());
+  $("owner-coach-try")?.addEventListener("click", () => {
+    $("owner-coach-try").classList.add("hidden");
+    openAiPane("probar");
+    $("try-ai-input")?.focus();
+  });
+  $("owner-coach-go")?.addEventListener("click", () => {
+    if (ownerCoach.next === "plan") {
+      location.href = siteUrl("/mi-plan");
+      return;
+    }
+    if (ownerCoach.next !== "whatsapp") return;
+    switchPanelMode("chats");
+    ($("wa-setup")?.getClientRects().length ? $("wa-setup") : $("wa-connect-btn"))?.scrollIntoView({ block: "center" });
+  });
+  $("owner-coach-cancel")?.addEventListener("click", () => {
+    resetOwnerCoachPreview();
+    setOwnerCoachStatus("");
+    if (ownerCoach.priorReply) {
+      showOwnerCoachThread();
+      $("owner-coach-input").value = "";
+      $("owner-coach-input").placeholder = "Escribe lo que falta";
+    }
+    $("owner-coach-input").focus();
+  });
+  $("owner-coach-restart")?.addEventListener("click", () => {
+    resetOwnerCoachPreview();
+    clearOwnerCoachThread();
+    $("owner-coach-input").value = "";
+    $("owner-coach-try")?.classList.add("hidden");
+    setOwnerCoachStatus("");
+    $("owner-coach-input").focus();
+  });
+  $("owner-coach-file-btn")?.addEventListener("click", () => $("owner-coach-file").click());
+  $("owner-coach-file-clear")?.addEventListener("click", () => clearOwnerCoachFile());
+  $("owner-coach-file")?.addEventListener("change", () => {
+    ownerCoach.file = $("owner-coach-file").files?.[0] || null;
+    renderOwnerCoachFile();
+  });
+  $("owner-coach-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      sendOwnerCoach();
+    }
+  });
+  document.querySelector(".owner-coach")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-coach-chip]");
+    if (!chip || ownerCoach.proposalId) return;
+    clearOwnerCoachThread();
+    resetOwnerCoachPreview();
+    const input = $("owner-coach-input");
+    input.value = chip.dataset.coachChip;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
   $("ai-questions-card").addEventListener("click", (e) => {
     const item = e.target.closest(".ai-question");
     const chat = e.target.closest(".ai-question-chat");
@@ -8894,6 +10470,13 @@
   $("availability-add")?.addEventListener("click", addAvailabilityRow);
   $("site-connect-btn")?.addEventListener("click", startSiteConnection);
   $("site-disconnect")?.addEventListener("click", disconnectSite);
+  $("shopify-connect-btn")?.addEventListener("click", connectShopify);
+  $("shopify-sync")?.addEventListener("click", syncShopify);
+  $("shopify-disconnect")?.addEventListener("click", disconnectShopify);
+  $("siigo-connect-btn")?.addEventListener("click", connectSiigo);
+  $("siigo-refresh")?.addEventListener("click", refreshSiigo);
+  $("siigo-defaults-btn")?.addEventListener("click", saveSiigoDefaults);
+  $("siigo-disconnect")?.addEventListener("click", disconnectSiigo);
   $("availability-save")?.addEventListener("click", saveAvailability);
   $("flows-save")?.addEventListener("click", saveFlows);
   $("answer-rules-upload")?.addEventListener("click", () => $("answer-rules-file").click());
@@ -9717,6 +11300,7 @@
     await initEmbeddedSignup();
     await openChatFromLink();
     await openSiteConnectionResult();
+    await openCalendarConnectionResult();
   }
 
   // Las alertas de WhatsApp traen /panel?chat=<id>: se abre directo ese chat.

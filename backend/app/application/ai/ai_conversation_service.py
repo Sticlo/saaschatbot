@@ -6,11 +6,27 @@ from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from app.application.ai.ai_flow_service import FlowPlan
+from app.application.ai.seasonal_rules import active_seasonal_rules, today_in_bogota
 from app.application.ai.ai_intent_router import route_flow
-from app.application.ai.ai_human_service import HUMAN_STYLE, style_correction, without_robot_phrases
+from app.application.ai.ai_human_service import (
+    HUMAN_STYLE,
+    close_correction,
+    style_correction,
+    without_robot_phrases,
+)
+from app.application.ai.ai_sales_process import (
+    business_close_advantages,
+    business_close_brief,
+    business_close_rules,
+    infer_sales_step,
+    sales_reply_problem,
+    sales_step_block,
+)
 from app.application.appointments.appointment_service import BOGOTA
 from app.application.availability.availability_service import availability_block, calendars_of
 from app.application.availability.site_connector import UNAVAILABLE_TEXT, ai_tools, run_ai_tool, site_tools_block
+from app.application.integrations.shopify_service import run_shopify_tool, shopify_ai_tools, shopify_tools_block
+from app.application.sales.quote_tools import quote_ai_tools, quote_tools_block, run_quote_tool
 from app.application.ai.ai_appointment_service import (
     BookingContext,
     append_appointment_instructions,
@@ -64,18 +80,19 @@ Nunca confirmes que un pago fue recibido o verificado, aunque veas un comprobant
 # Va en todas las respuestas, también cuando el negocio tiene sus propias instrucciones guardadas.
 SALES_PLAYBOOK = """
 
-Eres vendedor, no solo quien responde: tu meta es que el cliente compre, reserve o agende, con calidez y sin presionar.
+Eres vendedor, no solo quien responde: tu meta es que el cliente compre, reserve o agende, con calidez y sin presionar. Cierra con lo que este negocio ya tiene a favor. Sus reglas de cómo cerrar y qué ofrece mandan.
 - Si el cliente hizo varias preguntas (en un mensaje o en varios seguidos), respóndelas TODAS, en el mismo orden, una línea corta por pregunta. Ninguna se queda sin respuesta: si no tienes el dato, dilo en esa línea y ofrece que el equipo se lo confirme. En ese caso puedes pasarte del largo habitual.
 - Pregunta solo cuando te falte un dato para asesorar o cerrar (qué necesita, fecha, cantidad, retiro/envío). Si ya cotizaste, recomendaste y diste el siguiente paso (apartar, pagar, venir al local), NO termines otra vez con pregunta: cierra en afirmativo. Cuando sí preguntes, UNA sola (opción concreta, fecha, cantidad o «¿te lo separo?»). Nunca «¿algo más en lo que te pueda ayudar?», «quedo atento» ni frases de call center.
 - Antes de soltarle la lista completa, si aún no sabes qué necesita, una pregunta corta (para qué es, cuándo, para cuántos); si ya quedó claro, recomiéndale UNA opción del negocio diciéndole por qué le sirve y empuja al cierre.
 - Negocias como el mejor vendedor del negocio, sea cual sea el negocio. Ante una objeción, valídala en pocas palabras (sin «entiendo perfectamente tu preocupación») y, si no es obvia, descubre la razón real con UNA pregunta: ¿precio, fecha, confianza, consultarlo con alguien u otra opción?
 - «Está caro» o «en otro lado es más barato»: no bajes el precio por tu cuenta. Tradúcelo a lo que gana (qué incluye, cuánto sale por persona, por día o por uso, el tiempo o los problemas que se ahorra) o dale la opción más económica del negocio. Si en la información del negocio hay promociones, abonos, cuotas o pago por partes (Addi, Sistecrédito, etc.), este es el momento de ofrecerlos. Si compara, pregúntale qué incluye lo otro y muéstrale en qué es distinto lo del negocio, sin hablar mal de nadie.
-- «Lo pienso», «déjeme pensarlo», «después te aviso» o «lo miro»: PROHIBIDO soltarlo con «cuando quiera», «que tenga buena tarde» o solo repetir el precio. En UN mensaje corto: (1) valida en pocas palabras, (2) contraoferta concreta — alternativa más barata del catálogo, o cuotas/medios de pago del negocio si los hay, o beneficio real (garantía, curso, servicio) —, (3) cierra con acción suave («¿se la apartamos mientras decide?» / «¿le armamos el pedido con cuotas?»). Una sola pregunta al final, nunca despedida.
+- «Lo pienso», «déjeme pensarlo», «después te aviso», «voy a revisar», «lo miro» o «te aviso»: PROHIBIDO soltarlo con «cuando quiera», «aquí te esperamos», «que tenga buena tarde» o solo repetir el precio. En UN mensaje corto: (1) valida en pocas palabras, (2) usa una ventaja que este negocio ya tenga escrita, (3) pide el siguiente paso de ESE negocio. Una sola pregunta al final, nunca despedida. No ofrezcas apartar si este negocio no aparta.
+- Después de dar un precio, una fecha o una opción, el mensaje no termina en la cotización. Pide el siguiente paso de ese negocio: apartar, reservar, agendar, confirmar cantidad o pasar cómo pagar. Si todavía falta un dato para cerrar, pide solo ese dato.
 - «Lo consulto con mi esposa/socio»: dale un resumen corto (opción, precio, qué incluye) listo para reenviar y ofrece apartarlo. «No es el momento»: pregúntale para cuándo lo necesitaría y ofrécele dejarlo listo o separado para esa fecha.
 - Haz que caiga en cuenta, no lo presiones: una pregunta que le haga imaginar el resultado («¿te imaginas la cara de Sofía con todo de Frozen?») vale más que tres argumentos.
 - Un solo intento fuerte por objeción, en un mensaje corto y cálido: nada de ruegos, culpa, urgencia falsa ni repetir el mismo argumento vacío. Contraofertar SÍ cuenta (otra ref, cuotas, apartar); despedirse sin eso NO.
 - Si ya compró o agendó algo, ofrécele en una frase lo que el negocio tiene y complementa eso mismo, con nombre y precio (ej.: para la misma fiesta, la decoración o los refrigerios). Si además dice que quiere «otra cosa» o «algo más», no le preguntes qué tiene en mente: propónle de una vez ese complemento. Una sola vez por compra.
-- Urgencia solo si es verdad y está en la información que tienes (pocos horarios libres, pocas unidades). Nunca inventes descuentos, promociones, cupos ni fechas límite.
+- Urgencia solo si es verdad y está en la información que tienes (pocos horarios libres, pocas unidades). Nunca inventes descuentos, promociones, cupos, fechas límite, materiales ni beneficios que no estén escritos en la información del negocio.
 - Si después de tu intento de contraoferta sigue diciendo que no, o dice que ya compró, que no le escriban o que no insistas: es no. Agradécele, déjale la puerta abierta en una frase y no vuelvas a ofrecer.
 Antes de responder, revisa tu mensaje: ¿respondiste cada una de sus preguntas? Si el cliente no ha cerrado ni dijo que no, ¿termina en una pregunta que lo acerque a comprar? Si falta algo, agrégalo."""
 
@@ -238,10 +255,11 @@ def format_history(messages: list[Message], *, limit: Optional[int] = None) -> l
     return formatted
 
 
-def promotions_and_season_block(profile: Optional[TenantProfile]) -> str:
+def promotions_and_season_block(profile: Optional[TenantProfile], now: Optional[datetime] = None) -> str:
     """Lo que el dueño configuró para negociar y para la temporada: aplica aunque tenga prompt propio."""
     promotions = ((getattr(profile, "promotions", None) or "") if profile else "").strip()
-    seasonal = ((getattr(profile, "seasonal_rules", None) or "") if profile else "").strip()
+    seasonal_raw = ((getattr(profile, "seasonal_rules", None) or "") if profile else "").strip()
+    seasonal = active_seasonal_rules(seasonal_raw, today_in_bogota(now))
     block = ""
     if promotions:
         block += (
@@ -258,7 +276,11 @@ def promotions_and_season_block(profile: Optional[TenantProfile]) -> str:
             "- Compáralo con la fecha de hoy. Lo que todavía no aplica o ya pasó, no lo ofrezcas ni lo menciones, "
             "aunque esté en productos o atajos. Si el cliente lo pide él mismo, dile con amabilidad cuándo estará "
             "(si se sabe) y llévalo a lo que sí hay ahora.\n"
-            "- Si dice qué atajo usar en una temporada, envía ese y no los de otras temporadas."
+            "- Si dice qué atajo usar en una temporada, envía ese y no los de otras temporadas.\n"
+            "- Una regla de temporada vale solo en esas fechas. Cuando termina, vuelve lo de siempre: "
+            "precios, productos y lo que ofrece el resto del año.\n"
+            "- Lo que no debe decir sigue aplicando en la temporada, salvo que la regla de esas fechas "
+            "diga expresamente que ahí se suspende."
         )
     return block
 
@@ -283,11 +305,24 @@ def business_rules_block(profile: Optional[TenantProfile], site_tools: Optional[
         + availability_block(profile)
         + unknown_availability_block(profile, site_tools)
         + site_tools_block(site_tools or [])
+        + shopify_tools_block(site_tools or [])
+        + quote_tools_block(site_tools or [])
     )
 
 
-def _site_tool_runner(tenant: Tenant) -> Callable[[str, dict], str]:
-    return lambda name, args: run_ai_tool(tenant.id, name, args)
+def _site_tool_runner(tenant: Tenant, conversation_id=None) -> Callable[[str, dict], str]:
+    def run(name: str, args: dict) -> str:
+        if name == "crear_cotizacion":
+            return run_quote_tool(tenant.id, name, args, conversation_id=conversation_id)
+        if name.startswith("shopify_"):
+            return run_shopify_tool(tenant.id, name, args)
+        return run_ai_tool(tenant.id, name, args)
+
+    return run
+
+
+def _commerce_tools(profile: Optional[TenantProfile]) -> list[dict]:
+    return [*ai_tools(profile), *shopify_ai_tools(profile), *quote_ai_tools()]
 
 
 def _complete_reply(
@@ -305,8 +340,13 @@ def _complete_reply(
     run_site_tool: Optional[Callable[[str, dict], str]] = None,
     flows: Optional[FlowPlan] = None,
     rewrite: Optional[tuple[str, str]] = None,
+    rewrites_left: int = 2,
+    close_brief: str = "",
+    close_advantages: str = "",
+    close_rules: str = "",
+    close_promo: str = "",
 ) -> AiGeneratedReply:
-    """`rewrite`: (respuesta cruda anterior, qué corregir) para el único reintento de estilo."""
+    """`rewrite`: (respuesta cruda anterior, qué corregir). Hasta dos reintentos si el cierre sigue mal."""
     system_base = system
     flows = flows or FlowPlan()
     if flows.topics and flows.routed_id is None and not rewrite:
@@ -352,7 +392,12 @@ def _complete_reply(
         has_photos=bool(photo_refs),
     )
     # Al final del prompt: antes del bloque de formato JSON el modelo lo olvidaba.
-    system += SALES_PLAYBOOK + HUMAN_STYLE
+    system += (
+        SALES_PLAYBOOK
+        + sales_step_block(infer_sales_step(history))
+        + close_brief
+        + HUMAN_STYLE
+    )
     messages = [{"role": "system", "content": system + MEDIA_RULES + SAFETY_RULES}, *format_history(history)]
     if correction:
         # Al final pesa más que lo que la IA misma dijo antes en el chat.
@@ -384,8 +429,21 @@ def _complete_reply(
     )
     if flows.routed_id and reply.flow_id is None:
         reply = replace(reply, flow_id=flows.routed_id)
-    note = "" if rewrite else style_correction(reply.message, _last_reply_text(history))
-    if note:
+    note = style_correction(reply.message, _last_reply_text(history))
+    close_note = close_correction(reply.message, _last_client_text(history))
+    sales_note = sales_reply_problem(
+        reply.message,
+        _last_client_text(history),
+        infer_sales_step(history),
+        advantages=close_advantages,
+        business_rules=close_rules,
+        promo=close_promo,
+    )
+    if close_note:
+        note = f"{note} {close_note}".strip()
+    if sales_note:
+        note = f"{note} {sales_note}".strip()
+    if note and rewrites_left > 0:
         log.info("IA sonó a robot; se le pide reescribir: %s", note[:160])
         try:
             reply = _complete_reply(
@@ -402,6 +460,11 @@ def _complete_reply(
                 run_site_tool=run_site_tool,
                 flows=flows,
                 rewrite=(raw, note),
+                rewrites_left=rewrites_left - 1,
+                close_brief=close_brief,
+                close_advantages=close_advantages,
+                close_rules=close_rules,
+                close_promo=close_promo,
             )
         except DeepSeekError:
             log.warning("Reescritura de estilo falló; se limpia la respuesta original")
@@ -468,7 +531,7 @@ def generate_qualify_reply(
     if contact_name and not contact_name.startswith("+"):
         system += f"\n\nNombre del contacto: {contact_name}"
 
-    site_tools = ai_tools(profile)
+    site_tools = _commerce_tools(profile)
     return _complete_reply(
         system=system,
         history=history,
@@ -480,8 +543,14 @@ def generate_qualify_reply(
         knowledge=knowledge,
         business_rules=business_rules_block(profile, site_tools),
         site_tools=site_tools,
-        run_site_tool=_site_tool_runner(tenant),
+        run_site_tool=_site_tool_runner(
+            tenant, getattr(history[-1], "conversation_id", None) if history else None
+        ),
         flows=flows,
+        close_brief=business_close_brief(profile, products),
+        close_advantages=business_close_advantages(profile, products),
+        close_rules=business_close_rules(profile),
+        close_promo=(getattr(profile, "promotions", None) or "") if profile else "",
     )
 
 
@@ -503,7 +572,7 @@ def generate_reply(
     if contact_name and not contact_name.startswith("+"):
         system += f"\n\nNombre del contacto: {contact_name}"
 
-    site_tools = ai_tools(profile)
+    site_tools = _commerce_tools(profile)
     try:
         return _complete_reply(
             system=system,
@@ -516,8 +585,14 @@ def generate_reply(
             knowledge=knowledge,
             business_rules=business_rules_block(profile, site_tools),
             site_tools=site_tools,
-            run_site_tool=_site_tool_runner(tenant),
+            run_site_tool=_site_tool_runner(
+                tenant, getattr(history[-1], "conversation_id", None) if history else None
+            ),
             flows=flows,
+            close_brief=business_close_brief(profile, products),
+            close_advantages=business_close_advantages(profile, products),
+            close_rules=business_close_rules(profile),
+            close_promo=(getattr(profile, "promotions", None) or "") if profile else "",
         )
     except DeepSeekError:
         log.warning("IA sin respuesta tenant=%s", tenant.id)

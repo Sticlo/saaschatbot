@@ -126,7 +126,9 @@ def build_qualify_system_prompt(
         if selling:
             base += (
                 "\n\nRecuerda: saluda al inicio, resuelve sus dudas, llévalo hacia la compra y, cuando decida, "
-                "cierra tú la venta sin hacerlo esperar."
+                "cierra tú la venta sin hacerlo esperar. "
+                "Si dice que lo va a pensar, revisar o avisar, no te despidas: usa una ventaja de este negocio y pide su siguiente paso. "
+                "No ofrezcas apartar si este negocio no aparta. No digas que ya quedó listo si todavía no lo aceptó."
             )
         else:
             base += (

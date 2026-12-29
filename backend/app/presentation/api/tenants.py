@@ -152,11 +152,16 @@ def _interest_alert_response(db: Session, profile: TenantProfile) -> InterestAle
 
     recipients = alert_recipients(profile)
     own = own_number_recipients(recipients, _whatsapp_session(db, profile.tenant_id))
+    from app.application.billing.plan_service import team_member_limit
+    from app.domain.entities import Tenant
+
+    tenant = db.get(Tenant, profile.tenant_id)
     return InterestAlertResponse(
         recipients=recipients,
         alert_threshold=profile.alert_threshold,
         pending_count=len(unanswered_interested_conversations(db, profile.tenant_id)),
         warning=OWN_NUMBER_WARNING if own else None,
+        max_recipients=team_member_limit(db, tenant),
     )
 
 
@@ -188,14 +193,26 @@ def update_interest_alert(
             detail="Las alertas a WhatsApp personal están desactivadas (evitan mensajes en frío).",
         )
 
+    profile = get_or_create_tenant_profile(db, current.tenant_id)
+    from app.application.billing.plan_service import team_member_limit
+    from app.application.conversations.interest_alert_service import alert_recipients
+    from app.domain.entities import Tenant
+
+    tenant = db.get(Tenant, current.tenant_id)
+    limit = team_member_limit(db, tenant)
+    current_count = len(alert_recipients(profile))
+    # Si ya había más números que el plan nuevo, se pueden conservar o reducir. No se pueden sumar.
+    cap = max(limit, current_count)
     try:
-        recipients = normalize_alert_recipients([r.model_dump() for r in body.recipients])
+        recipients = normalize_alert_recipients(
+            [r.model_dump() for r in body.recipients],
+            max_recipients=cap,
+        )
     except InterestAlertError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     if own_number_recipients(recipients, _whatsapp_session(db, current.tenant_id)):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=OWN_NUMBER_WARNING)
 
-    profile = get_or_create_tenant_profile(db, current.tenant_id)
     profile.alert_recipients = recipients
     profile.alert_threshold = body.alert_threshold
     log_audit(

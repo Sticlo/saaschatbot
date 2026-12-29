@@ -19,6 +19,10 @@ def _enable_chat_assignees(tenant_id: uuid.UUID) -> None:
         features = dict(overrides.get("features") or {})
         features["chat_assignees"] = True
         overrides["features"] = features
+        # Estas pruebas invitan a dos asesoras. El tope de Básico es 2 usuarios contando al dueño.
+        limits = dict(overrides.get("limits") or {})
+        limits["max_team_members"] = 5
+        overrides["limits"] = limits
         tenant.platform_overrides = overrides
         db.commit()
 

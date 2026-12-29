@@ -28,14 +28,17 @@ def test_list_public_plans(client: TestClient):
     plans = response.json()
     assert [p["slug"] for p in plans] == ["basico", "pro", "escala"]
     assert [p["name"] for p in plans] == ["Básico", "Pro", "Escala"]
-    assert [p["price_cop"] for p in plans] == [199_000, 290_000, 390_000]
-    assert [p["features"]["ai_monthly_replies"] for p in plans] == [5_000, 12_000, 22_000]
+    assert [p["price_cop"] for p in plans] == [300_000, 369_000, 459_000]
+    assert [p["features"]["ai_monthly_replies"] for p in plans] == [20_000, 32_000, 45_000]
     assert plans[0]["features"]["setup_fee_cop"] == 0
     assert plans[0]["features"]["official_whatsapp_api"] is True
     assert plans[0]["trial_bait_limit"] == 10
     assert plans[0]["daily_bait_limit"] == 100
-    assert plans[0]["max_team_members"] == 5
-    assert plans[0]["features"]["ai_daily_replies"] == 400
+    assert [p["max_team_members"] for p in plans] == [2, 5, 10]
+    assert [p["features"]["ai_daily_replies"] for p in plans] == [1_600, 2_600, 3_600]
+    assert [p["features"]["google_calendar"] for p in plans] == [False, True, True]
+    assert [p["features"]["site_connection"] for p in plans] == [False, True, True]
+    assert [p["features"]["quotes"] for p in plans] == [False, True, True]
 
 
 def test_only_legacy_emails_stay_on_the_current_plan(client: TestClient, monkeypatch):
@@ -98,7 +101,7 @@ def test_register_login_and_subscription(client: TestClient):
     assert body["is_trial"] is True
     assert body["trial_bait_remaining"] == 10
     assert body["plan"]["slug"] == "basico"
-    assert body["plan"]["price_cop"] == 199_000
+    assert body["plan"]["price_cop"] == 300_000
     assert body["needs_payment"] is False
 
 

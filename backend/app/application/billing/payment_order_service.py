@@ -73,7 +73,7 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_MONTHLY.value,
         label="Plan Mensual",
-        amount_cop=199_000,
+        amount_cop=300_000,
         credits_to_add=0,
         is_subscription=True,
         billing_cycle=BillingCycle.MONTHLY.value,
@@ -82,7 +82,7 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_QUARTERLY.value,
         label="Plan Trimestral · -10%",
-        amount_cop=537_300,
+        amount_cop=810_000,
         credits_to_add=0,
         is_subscription=True,
         billing_cycle=BillingCycle.QUARTERLY.value,
@@ -92,7 +92,7 @@ ORDER_CATALOG: dict[str, OrderConceptSpec] = {
     PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value: OrderConceptSpec(
         concept=PaymentOrderConcept.SUBSCRIPTION_ANNUAL.value,
         label="Plan Anual · 2 meses gratis",
-        amount_cop=1_990_000,
+        amount_cop=3_000_000,
         credits_to_add=0,
         is_subscription=True,
         billing_cycle=BillingCycle.ANNUAL.value,

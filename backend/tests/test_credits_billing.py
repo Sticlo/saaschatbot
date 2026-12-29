@@ -325,7 +325,7 @@ def test_wompi_webhook_topup_and_subscription_cycles(client, monkeypatch):
     assert summary["plan_status"] == PlanStatus.ACTIVE.value
     assert summary["topup_credits"] == 10_000
     assert summary["packages"] == []
-    assert summary["plan_credits_limit"] == 5_000
+    assert summary["plan_credits_limit"] == 20_000
     assert any(tx["type"] == "topup_purchase" and tx["amount"] == 10_000 for tx in summary["transactions"])
 
     sub_ord = client.post(
@@ -333,17 +333,17 @@ def test_wompi_webhook_topup_and_subscription_cycles(client, monkeypatch):
         headers=headers,
         json={"concept": "subscription_annual", "plan_slug": "basico"},
     ).json()
-    assert sub_ord["amount_cop"] == 1_990_000
+    assert sub_ord["amount_cop"] == 3_000_000
     sub_evt, sub_cs = _signed_wompi_event(
         tx_id="tx-annual-1",
         reference=sub_ord["reference"],
-        amount_in_cents=199_000_000,
+        amount_in_cents=300_000_000,
     )
     assert client.post("/api/webhooks/wompi", json=sub_evt, headers={"X-Event-Checksum": sub_cs}).status_code == 200
 
     after_sub = client.get("/api/v1/billing/credits", headers=headers).json()
     assert after_sub["billing_cycle"] == BillingCycle.ANNUAL.value
-    assert after_sub["plan_credits"] == 5_000
+    assert after_sub["plan_credits"] == 20_000
     assert after_sub["topup_credits"] == 10_000
 
     engine.dispose()

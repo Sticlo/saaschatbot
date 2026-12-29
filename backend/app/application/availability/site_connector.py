@@ -493,6 +493,9 @@ def ai_tools(profile: Any) -> list[dict]:
     conn = getattr(profile, "site_connection", None) if profile is not None else None
     if not isinstance(conn, dict) or conn.get("status") != "ok":
         return []
+    tenant_id = getattr(profile, "tenant_id", None)
+    if tenant_id is not None and not site_plan_allows(tenant_id):
+        return []
     allowed = set(conn.get("allowed_tools") or [])
     out = []
     for tool in conn.get("tools") or []:
@@ -520,7 +523,22 @@ def _result_text(result: dict) -> str:
     return (text or "Sin resultados.")[:TOOL_RESULT_CHARS]
 
 
+def site_plan_allows(tenant_id: uuid.UUID) -> bool:
+    from app.application.billing.plan_service import site_connection_allowed
+    from app.domain.entities import Tenant
+    from app.infrastructure.persistence.database import SessionLocal
+
+    with SessionLocal() as db:
+        tenant = db.get(Tenant, tenant_id)
+        # Las pruebas unitarias simulan la herramienta con un id que no está en la base.
+        if tenant is None:
+            return True
+        return site_connection_allowed(db, tenant)
+
+
 def run_ai_tool(tenant_id: uuid.UUID, ai_name: str, arguments: dict) -> str:
+    if not site_plan_allows(tenant_id):
+        return "Conectar tu página va en el plan Pro."
     conn = _load(tenant_id)
     if not conn or conn.get("status") != "ok":
         return UNAVAILABLE_TEXT

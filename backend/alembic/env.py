@@ -12,6 +12,7 @@ from app.domain.entities import (  # noqa: F401 — register models
     Plan,
     Subscription,
     Tenant,
+    SiigoInvoice,
     TenantProfile,
     User,
     WhatsAppSession,

@@ -9,6 +9,11 @@ from app.domain.entities import Tenant
 FEATURES = {
     "ai_replies": "La IA responde chats",
     "ai_booking": "La IA puede agendar citas",
+    "google_calendar": "Conectar Google Calendar",
+    "shopify": "Conectar Shopify",
+    "siigo": "Conectar Siigo",
+    "site_connection": "Conectar la página web",
+    "quotes": "Cotizador y recibos",
     "catalog_files": "Subir catálogo PDF o foto a los atajos",
     # Opt-in: solo negocios como Costuras (varias asesoras + marca de chat).
     "chat_assignees": "Equipo de asesores y marca «de quién es el chat»",

@@ -109,7 +109,7 @@ class Settings(BaseSettings):
     ai_history_messages: int = 10
     ai_reply_max_tokens: int = 350
     ai_trial_daily_reply_limit: int = 80
-    ai_paid_daily_reply_limit: int = 400
+    ai_paid_daily_reply_limit: int = 1_600
     ai_default_mode: str = "qualify"
     ai_trial_daily_classify_limit: int = 500
     ai_paid_daily_classify_limit: int = 0  # 0 = ilimitado (clasificar no cuesta casi nada)

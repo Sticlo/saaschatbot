@@ -7,6 +7,22 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
+class AppointmentCalendarResponse(BaseModel):
+    available: bool = False
+    connected: bool = False
+    email: str = ""
+    meet: bool = False
+    allowed: bool = True
+
+
+class AppointmentCalendarUpdate(BaseModel):
+    meet: bool
+
+
+class AppointmentCalendarConnectResponse(BaseModel):
+    url: str
+
+
 class AppointmentScheduleResponse(BaseModel):
     open_time: str
     close_time: str
@@ -16,7 +32,7 @@ class AppointmentScheduleResponse(BaseModel):
     ai_booking_enabled: bool = False
     ai_booking_allowed: bool = True
     staff_label: str = ""
-    appointment_reminders: bool = True
+    appointment_reminders: bool = False
 
 
 class AppointmentScheduleUpdate(BaseModel):
@@ -41,6 +57,10 @@ class AppointmentSlotAppointment(BaseModel):
     client_name: str
     client_phone: Optional[str] = None
     notes: str = ""
+    meeting_url: str = ""
+    date: str = ""
+    start: str = ""
+    end: str = ""
 
 
 class AppointmentDaySlot(BaseModel):
@@ -48,6 +68,7 @@ class AppointmentDaySlot(BaseModel):
     end: str
     status: str
     appointment: Optional[AppointmentSlotAppointment] = None
+    free_count: int = 0
 
 
 class StaffMemberResponse(BaseModel):
@@ -58,6 +79,7 @@ class StaffMemberResponse(BaseModel):
     work_days: list[int]
     start_time: str = ""
     end_time: str = ""
+    meeting_url: str = ""
     upcoming_count: int = 0
 
 
@@ -67,6 +89,7 @@ class StaffMemberRequest(BaseModel):
     work_days: list[int] = Field(min_length=1, max_length=7)
     start_time: Optional[str] = Field(default=None, max_length=5)
     end_time: Optional[str] = Field(default=None, max_length=5)
+    meeting_url: Optional[str] = Field(default=None, max_length=500)
     is_active: bool = True
 
 
@@ -76,7 +99,14 @@ class AppointmentDayResponse(BaseModel):
     staff: list[StaffMemberResponse] = []
     staff_id: Optional[str] = None
     off_day: bool = False
+    appointments: list[AppointmentSlotAppointment] = []
     slots: list[AppointmentDaySlot]
+
+
+class AppointmentUpcomingResponse(BaseModel):
+    staff: list[StaffMemberResponse] = []
+    staff_id: Optional[str] = None
+    appointments: list[AppointmentSlotAppointment] = []
 
 
 class AppointmentCreateRequest(BaseModel):
@@ -88,6 +118,7 @@ class AppointmentCreateRequest(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=2000)
     conversation_id: Optional[uuid.UUID] = None
     staff_id: Optional[uuid.UUID] = Field(default=None, description="Vacío = quien esté libre")
+    meeting_url: Optional[str] = Field(default=None, max_length=500)
 
 
 class AppointmentUpdateRequest(BaseModel):
@@ -98,6 +129,7 @@ class AppointmentUpdateRequest(BaseModel):
     client_phone: Optional[str] = Field(default=None, max_length=64)
     notes: Optional[str] = Field(default=None, max_length=2000)
     staff_id: Optional[uuid.UUID] = None
+    meeting_url: Optional[str] = Field(default=None, max_length=500)
 
 
 class AppointmentResponse(BaseModel):
@@ -110,6 +142,7 @@ class AppointmentResponse(BaseModel):
     client_name: str
     client_phone: Optional[str] = None
     notes: str = ""
+    meeting_url: str = ""
 
 
 def _parse_day(value: str) -> date:

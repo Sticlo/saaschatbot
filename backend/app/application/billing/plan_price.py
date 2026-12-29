@@ -12,7 +12,7 @@ from app.domain.entities import DEFAULT_PLAN_ID, Plan, User
 from app.domain.entities.enums import UserRole
 
 LEGACY_MONTHLY_COP = 200_000
-PUBLIC_MONTHLY_COP = 199_000
+PUBLIC_MONTHLY_COP = 300_000
 LEGACY_PLAN_SLUG = "actual"
 PUBLIC_PLAN_SLUGS = ("basico", "pro", "escala")
 

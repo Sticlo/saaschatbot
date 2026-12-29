@@ -3,7 +3,8 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.application.ai.ai_bait_service import generate_bait_template
@@ -17,7 +18,10 @@ from app.application.ai.ai_readiness_service import (
     readiness_from,
     tenant_sales_tips,
 )
+from app.application.ai.ai_owner_coach_service import CoachError, apply_change, propose_change, undo_change
 from app.application.ai.ai_trial_service import TrialError, try_reply
+from app.application.products.product_import_service import MAX_IMPORT_BYTES
+from app.shared.core.rate_limit import enforce_rate_limit
 from app.application.billing.tenant_service import is_placeholder_business_name, log_audit
 from app.application.products.product_service import list_products
 from app.application.outbound.bait_template_service import (
@@ -154,6 +158,111 @@ def try_ai(body: TryAiRequest, current: RequireAgent, db: Session = Depends(get_
         flow_id=result.flow_id,
         flow=result.flow,
     )
+
+
+class OwnerCoachApply(BaseModel):
+    proposal_id: str = Field(min_length=8, max_length=64)
+
+
+class OwnerCoachUndo(BaseModel):
+    undo_id: str = Field(min_length=8, max_length=64)
+
+
+@router.post("/owner-coach")
+def owner_coach_propose(
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+    message: str = Form(default=""),
+    prior_message: str = Form(default=""),
+    prior_reply: str = Form(default=""),
+    file: Optional[UploadFile] = File(default=None),
+):
+    """El dueño pide un cambio o cuenta un problema. Devuelve lo que se guardaría; todavía no guarda nada."""
+    enforce_rate_limit(
+        f"owner-coach:{current.tenant_id}",
+        limit=30,
+        window_seconds=3600,
+        message="Pediste muchos cambios seguidos. Intenta de nuevo en un rato.",
+    )
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant no encontrado")
+    profile = get_or_create_tenant_profile(db, tenant.id)
+    filename = ""
+    data = b""
+    if file is not None and file.filename:
+        filename = file.filename
+        data = file.file.read(MAX_IMPORT_BYTES + 1)
+    try:
+        return propose_change(
+            db,
+            tenant,
+            profile,
+            message,
+            filename=filename,
+            data=data,
+            prior_message=prior_message,
+            prior_reply=prior_reply,
+        )
+    except CoachError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/owner-coach/apply")
+def owner_coach_apply(
+    body: OwnerCoachApply,
+    request: Request,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant no encontrado")
+    profile = get_or_create_tenant_profile(db, tenant.id)
+    try:
+        result = apply_change(db, tenant, profile, body.proposal_id)
+    except CoachError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    log_audit(
+        db,
+        tenant_id=tenant.id,
+        user_id=current.id,
+        action="outbound.owner_coach_applied",
+        ip_address=request.client.host if request.client else None,
+    )
+    db.commit()
+    ai_started = autostart_ai_if_ready(db, tenant)
+    if ai_started:
+        db.commit()
+    publish_tenant_settings(tenant)
+    return result
+
+
+@router.post("/owner-coach/undo")
+def owner_coach_undo(
+    body: OwnerCoachUndo,
+    request: Request,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant no encontrado")
+    profile = get_or_create_tenant_profile(db, tenant.id)
+    try:
+        undo_change(db, tenant, profile, body.undo_id)
+    except CoachError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    log_audit(
+        db,
+        tenant_id=tenant.id,
+        user_id=current.id,
+        action="outbound.owner_coach_undone",
+        ip_address=request.client.host if request.client else None,
+    )
+    db.commit()
+    publish_tenant_settings(tenant)
+    return {"ok": True}
 
 
 @router.put("/business-profile", response_model=BusinessProfileResponse)

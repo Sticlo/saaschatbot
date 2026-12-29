@@ -8,7 +8,12 @@ from typing import Any, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.application.appointments.appointment_service import _parse_hhmm, _format_hhmm, all_staff
+from app.application.appointments.appointment_service import (
+    _parse_hhmm,
+    _format_hhmm,
+    all_staff,
+    clean_meeting_url,
+)
 from app.application.conversations.interest_alert_service import InterestAlertError, normalize_alert_phone
 from app.domain.entities import Appointment, StaffMember
 
@@ -79,6 +84,7 @@ def create_staff(
     start_time: Optional[str] = None,
     end_time: Optional[str] = None,
     is_active: bool = True,
+    meeting_url: Optional[str] = None,
 ) -> StaffMember:
     """El primero del equipo se queda con las citas próximas que ya existían sin asignar."""
     team = all_staff(db, tenant_id)
@@ -95,6 +101,7 @@ def create_staff(
         start_time=start,
         end_time=end,
         is_active=is_active,
+        meeting_url=clean_meeting_url(meeting_url),
         position=(max((s.position for s in team), default=-1) + 1),
     )
     db.add(staff)
@@ -120,6 +127,7 @@ def update_staff(
     start_time: Optional[str] = None,
     end_time: Optional[str] = None,
     is_active: bool = True,
+    meeting_url: Optional[str] = None,
 ) -> StaffMember:
     staff = _get(db, tenant_id, staff_id)
     clean_name = _clean_name(name)
@@ -129,6 +137,7 @@ def update_staff(
     staff.work_days = _clean_days(work_days)
     staff.start_time, staff.end_time = _clean_hours(start_time, end_time)
     staff.is_active = is_active
+    staff.meeting_url = clean_meeting_url(meeting_url)
     db.flush()
     db.refresh(staff)
     return staff

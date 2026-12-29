@@ -83,10 +83,10 @@ def test_bold_order_charges_new_cycle_price(client, monkeypatch):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["provider"] == "bold"
-    assert body["amount_cop"] == 199_000
+    assert body["amount_cop"] == 300_000
     assert body["public_key"] == "identity-test"
     assert body["redirect_url"].startswith("http://localhost:4200/mi-plan?")
-    expected = bold_integrity_signature(body["reference"], 199_000)
+    expected = bold_integrity_signature(body["reference"], 300_000)
     assert body["integrity_signature"] == expected
 
 
@@ -99,11 +99,11 @@ def test_bold_checkout_keeps_current_plan_price(client, monkeypatch):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["provider"] == "bold"
-    assert body["amount_cop"] == 199_000
+    assert body["amount_cop"] == 300_000
     assert body["plan_slug"] == "basico"
     pro = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "pro"})
     assert pro.status_code == 200, pro.text
-    assert pro.json()["amount_cop"] == 290_000
+    assert pro.json()["amount_cop"] == 369_000
     topup = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "topup_10k"})
     assert topup.status_code == 400
     assert body["redirect_url"].startswith("http://localhost:4200/mi-plan?")
@@ -170,7 +170,7 @@ def test_legacy_clients_keep_the_previous_plan_price(client, monkeypatch):
     assert basico.json()["credits_to_add"] == 20000
     public = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "subscription_monthly", "plan_slug": "pro"})
     assert public.status_code == 200, public.text
-    assert public.json()["amount_cop"] == 290_000
+    assert public.json()["amount_cop"] == 369_000
 
 
 @requires_db

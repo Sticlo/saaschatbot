@@ -38,6 +38,8 @@ class StaffMember(Base):
     # Vacío = horario del negocio.
     start_time: Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
     end_time: Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
+    # Sala propia. Si está, las citas que se le asignan la reciben solas.
+    meeting_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

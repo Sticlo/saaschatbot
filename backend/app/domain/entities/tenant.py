@@ -142,6 +142,17 @@ class TenantProfile(Base):
     availability_calendars: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
     # Conexión MCP con la web del negocio; los tokens van cifrados (secret_box).
     site_connection: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # Tienda Shopify del plan Escala; el token de Admin va cifrado.
+    shopify_connection: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # Siigo Nube del plan Escala; la llave de la API va cifrada.
+    siigo_connection: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # Datos que salen en la cotización y el recibo. Vacío = solo el nombre del negocio.
+    quote_name: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    quote_tagline: Mapped[str] = mapped_column(String(160), nullable=False, default="", server_default="")
+    quote_logo_path: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    quote_nit: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    quote_phone: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    quote_address: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
     schedule_open_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
     schedule_close_time: Mapped[str] = mapped_column(String(5), nullable=False, default="18:00")
     schedule_slot_minutes: Mapped[int] = mapped_column(nullable=False, default=60)
@@ -158,8 +169,15 @@ class TenantProfile(Base):
     alert_threshold: Mapped[int] = mapped_column(nullable=False, default=10)
     # Horas sin respuesta del cliente antes de que la IA le escriba una vez más. 0 = nunca.
     followup_hours: Mapped[int] = mapped_column(nullable=False, default=4, server_default="4")
-    # Le recuerda la cita al cliente por WhatsApp 2 horas antes (solo a quien ya le escribió al negocio).
-    appointment_reminders: Mapped[bool] = mapped_column(nullable=False, default=True, server_default="true")
+    # Apagado: el negocio no le escribe al cliente para recordarle la cita.
+    appointment_reminders: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="true")
+    # Permiso para crear las citas en el Google Calendar del dueño. Va cifrado.
+    google_calendar_refresh_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    google_calendar_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Calendario secundario que Omitel crea en esa cuenta. No se toca el calendario personal.
+    google_calendar_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Con el calendario conectado, cada cita nueva sale con su enlace de Meet.
+    google_calendar_meet: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Lo que vale en promedio un servicio o venta: convierte las citas de la IA en plata.
     avg_ticket_cop: Mapped[Optional[int]] = mapped_column(nullable=True)
     # Mes ("2026-09") del último resumen de resultados enviado al dueño.

@@ -861,10 +861,12 @@ def requested_staff(db: Session, tenant_id, wanted: str) -> Optional[StaffMember
 
 
 def assigned_staff_note(message: str, appointment: Appointment) -> str:
-    """Si la IA no dijo con quién quedó, se lo agregamos al cliente."""
+    """Si la IA no dijo con quién quedó, o falta el enlace, se lo agregamos al cliente."""
+    text = message or ""
     staff = appointment.staff
-    if staff is None:
-        return message
-    if name_key(staff.name).split()[0] in name_key(message):
-        return message
-    return f"{message.rstrip()}\nTe atiende {staff.name}.".lstrip()
+    if staff is not None and name_key(staff.name).split()[0] not in name_key(text):
+        text = f"{text.rstrip()}\nTe atiende {staff.name}."
+    link = (appointment.meeting_url or "").strip()
+    if link and link not in text:
+        text = f"{text.rstrip()}\nEnlace: {link}"
+    return text.lstrip()

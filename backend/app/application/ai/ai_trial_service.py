@@ -23,8 +23,8 @@ from app.application.ai.ai_shortcut_service import (
 from app.application.ai.ai_usage_service import check_daily_reply_quota
 from app.application.appointments.appointment_service import BOGOTA, collect_upcoming_free_slots, staff_label
 from app.application.billing.tenant_profile_service import get_or_create_tenant_profile
-from app.application.outbound.quick_shortcut_service import get_shortcuts
 from app.application.platform.tenant_overrides import feature_allowed
+from app.application.outbound.quick_shortcut_service import get_shortcuts
 from app.application.products.product_service import find_by_ref, list_products
 from app.domain.entities import Message, Tenant
 from app.domain.entities.enums import MessageDirection, MessageSource

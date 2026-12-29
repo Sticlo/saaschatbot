@@ -380,6 +380,8 @@ def google_oauth_callback(
     state: Optional[str] = Query(default=None),
     error: Optional[str] = Query(default=None),
 ):
+    if state and state.startswith("gcal_"):
+        return _finish_calendar_oauth(db, code=code, state=state, error=error)
     if error:
         return _oauth_error_redirect("Cancelaste el inicio con Google")
     attribution = pop_oauth_attribution(state or "")
@@ -405,6 +407,46 @@ def google_oauth_callback(
         db.rollback()
         log.exception("Google OAuth callback failed")
         return _oauth_error_redirect("No pudimos entrar con Google")
+
+
+def _finish_calendar_oauth(
+    db: Session,
+    *,
+    code: Optional[str],
+    state: str,
+    error: Optional[str],
+) -> RedirectResponse:
+    from urllib.parse import quote
+    from uuid import UUID
+
+    from app.application.appointments.google_calendar_service import (
+        CalendarError,
+        finish_calendar_connect,
+        pop_calendar_state,
+    )
+
+    panel = settings.panel_base_url().rstrip("/") + "/panel"
+    pending = pop_calendar_state(state)
+    if error or not code or pending is None:
+        message = "Cancelaste la conexión del calendario" if error else "El enlace del calendario venció. Vuelve a conectarlo."
+        return RedirectResponse(f"{panel}?calendar=error&msg={quote(message)}")
+    tenant_id, _user_id = pending
+    from app.application.billing.plan_service import GOOGLE_PLAN_MESSAGE, google_calendar_allowed
+
+    tenant = db.get(Tenant, UUID(tenant_id))
+    if not google_calendar_allowed(db, tenant):
+        return RedirectResponse(f"{panel}?calendar=error&msg={quote(GOOGLE_PLAN_MESSAGE)}")
+    try:
+        finish_calendar_connect(db, tenant_id=UUID(tenant_id), code=code)
+        db.commit()
+    except (CalendarError, ValueError) as exc:
+        db.rollback()
+        return RedirectResponse(f"{panel}?calendar=error&msg={quote(str(exc))}")
+    except Exception:
+        db.rollback()
+        log.exception("Google Calendar connect failed")
+        return RedirectResponse(f"{panel}?calendar=error&msg={quote('No pudimos conectar el calendario')}")
+    return RedirectResponse(f"{panel}?calendar=ok")
 
 
 @router.get("/github/start")

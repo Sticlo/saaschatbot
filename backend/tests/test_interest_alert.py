@@ -235,6 +235,9 @@ def test_recipients_are_cleaned_deduplicated_and_capped():
     too_many = [{"name": "", "phone": f"+57300000000{i}", "scope": "sales"} for i in range(6)]
     with pytest.raises(InterestAlertError):
         normalize_alert_recipients(too_many)
+    basico = [{"name": "", "phone": f"+57300000001{i}", "scope": "sales"} for i in range(3)]
+    with pytest.raises(InterestAlertError, match="Máximo 2"):
+        normalize_alert_recipients(basico, max_recipients=2)
 
 
 def test_team_numbers_never_get_ai():
@@ -255,7 +258,13 @@ def test_interest_alert_settings_api(client: TestClient):
 
     r = client.get("/api/v1/tenants/me/interest-alert", headers=headers)
     assert r.status_code == 200, r.text
-    assert r.json() == {"recipients": [], "alert_threshold": 10, "pending_count": 0, "warning": None}
+    assert r.json() == {
+        "recipients": [],
+        "alert_threshold": 10,
+        "pending_count": 0,
+        "warning": None,
+        "max_recipients": 2,
+    }
 
     r = client.put(
         "/api/v1/tenants/me/interest-alert",

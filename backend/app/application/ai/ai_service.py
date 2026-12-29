@@ -1838,6 +1838,9 @@ def _deliver_reply(
             options = nearest_slots(fresh, day=slot.date, start=slot.start)
             reply = replace(reply, message=slot_taken_message(options), shortcut_id=None, book_slot=None)
         else:
+            from app.application.appointments.google_calendar_service import sync_appointment_calendar
+
+            sync_appointment_calendar(db, tenant, appointment)
             reply = replace(reply, message=assigned_staff_note(reply.message, appointment))
 
     own = denies_own_booking(reply.message, booking.booked) if booking is not None and appointment is None else None
@@ -1934,7 +1937,7 @@ def _deliver_reply(
         conversation=conversation,
         message=message,
         stage=stage,
-        booking_tip=_could_have_booked(tenant, message),
+        booking_tip=_could_have_booked(db, tenant, message),
         chosen=reply.chosen,
     )
     return True
@@ -2071,7 +2074,7 @@ def _alert_order(
     )
 
 
-def _could_have_booked(tenant: Tenant, message: Message) -> bool:
+def _could_have_booked(db: Session, tenant: Tenant, message: Message) -> bool:
     """El cliente pidió cita y la agenda de la IA está apagada: el dueño debe saber que puede encenderla."""
     profile = tenant.profile
     return (

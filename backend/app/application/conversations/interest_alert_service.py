@@ -54,7 +54,7 @@ def normalize_alert_phone(raw: str) -> str:
     return phone
 
 
-def normalize_alert_recipients(items: list[dict]) -> list[dict]:
+def normalize_alert_recipients(items: list[dict], max_recipients: int = MAX_ALERT_RECIPIENTS) -> list[dict]:
     """Filas sin número se descartan; números repetidos cuentan una sola vez."""
     recipients: list[dict] = []
     for item in items:
@@ -71,8 +71,9 @@ def normalize_alert_recipients(items: list[dict]) -> list[dict]:
             continue
         scope = item.get("scope") if item.get("scope") in ALERT_SCOPES else SCOPE_ALL
         recipients.append({"name": name, "phone": phone, "scope": scope})
-    if len(recipients) > MAX_ALERT_RECIPIENTS:
-        raise InterestAlertError(f"Máximo {MAX_ALERT_RECIPIENTS} números para alertas")
+    cap = max(1, int(max_recipients))
+    if len(recipients) > cap:
+        raise InterestAlertError(f"Máximo {cap} números para alertas")
     return recipients
 
 

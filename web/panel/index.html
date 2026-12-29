@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/panel/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/panel/apple-touch-icon.png">
   <script src="/static/panel/theme.js?v=1"></script>
-  <link rel="stylesheet" href="/static/panel/styles.css?v=137" />
+  <link rel="stylesheet" href="/static/panel/styles.css?v=173" />
 </head>
 <body>
   <div id="app">
@@ -159,6 +159,7 @@
           <div class="sidebar-mode-tabs">
             <button type="button" id="mode-chats" class="sidebar-mode-tab active"><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/></svg><span class="mode-label">Chats</span></button>
             <button type="button" id="mode-orders" class="sidebar-mode-tab hidden"><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1 13H7L6 7zM9 7V6a3 3 0 0 1 6 0v1"/></svg><span class="mode-label">Pedidos</span> <span id="orders-badge" class="tab-count-badge hidden" title="Pedidos listos para despachar">0</span></button>
+            <button type="button" id="mode-quotes" class="sidebar-mode-tab"><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7.2L19 8.2V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 20V5A1.5 1.5 0 0 1 7.5 3.5H7zM14 3.5V8h4.8M9 12h6M9 15.5h6M9 19h3.5"/></svg><span class="mode-label">Cotizador</span></button>
             <button type="button" id="mode-appointments" class="sidebar-mode-tab"><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v12a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-12zM4 10h16M8 3v4M16 3v4"/></svg><span class="mode-label">Citas</span></button>
             <button type="button" id="mode-inventory" class="sidebar-mode-tab"><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9"/></svg><span class="mode-label">Inventario</span></button>
             <button type="button" id="mode-ai" class="sidebar-mode-tab"><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg><span class="mode-label">Tu IA</span> <span id="ai-questions-badge" class="tab-count-badge hidden" title="Preguntas que la IA no supo responder">0</span></button>
@@ -432,8 +433,18 @@
                 <span class="ai-row-body"><strong>Disponibilidad</strong><span class="ai-row-sub" data-ai-sub="disponibilidad"></span></span>
                 <span class="ai-row-mark" data-ai-mark="disponibilidad"></span>
               </button>
+              <button type="button" class="ai-row hidden" data-ai-open="pagina" id="ai-site-row">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 9h16M8 13h5"/></svg></span>
+                <span class="ai-row-body"><strong>Tu página web</strong><span class="ai-row-sub" data-ai-sub="pagina"></span></span>
+                <span class="ai-row-mark" data-ai-mark="pagina"></span>
+              </button>
 
               <p class="ai-list-group">Cómo trabaja</p>
+              <button type="button" class="ai-row" data-ai-open="cambio">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 6.5l3 3"/></svg></span>
+                <span class="ai-row-body"><strong>Pídele un cambio</strong><span class="ai-row-sub" data-ai-sub="cambio"></span></span>
+                <span class="ai-row-mark" data-ai-mark="cambio"></span>
+              </button>
               <button type="button" class="ai-row" data-ai-open="probar">
                 <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5L8 5.5z"/></svg></span>
                 <span class="ai-row-body"><strong>Probar mi IA</strong><span class="ai-row-sub" data-ai-sub="probar"></span></span>
@@ -485,7 +496,7 @@
                 </label>
                 <label class="ai-field">
                   <span>¿A qué se dedica?</span>
-                  <input type="text" id="biz-industry" maxlength="10000" placeholder="Restaurante, peluquería, tienda online…" />
+                  <textarea id="biz-industry" rows="2" maxlength="10000" placeholder="Restaurante, peluquería, tienda online…"></textarea>
                 </label>
                 <div class="ai-pane-actions"><button type="button" class="btn primary ai-pane-save">Guardar</button></div>
               </section>
@@ -493,15 +504,15 @@
               <section class="ai-pane" data-ai-pane="productos" data-ai-group="negocio">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Qué vendes</h3><p>Lo principal que tus clientes te piden.</p></div>
+                  <div><h3>Qué vendes</h3><p id="biz-products-lead">Lo principal que tus clientes te piden.</p></div>
                 </header>
                 <label class="ai-field">
                   <span class="sr-only">Qué vendes u ofreces</span>
                   <textarea id="biz-products" rows="4" maxlength="10000" placeholder="Almuerzos, menú del día, domicilios en la zona…"></textarea>
                 </label>
-                <div class="ai-pane-note">
-                  <span>Los <strong>precios exactos</strong> van en Inventario: con esos cotiza la IA.</span>
-                  <button type="button" class="link-btn" data-go-inventory>Ir a Inventario</button>
+                <div class="ai-pane-note hidden" id="biz-products-price-note">
+                  <span id="biz-products-price-text"></span>
+                  <button type="button" class="link-btn hidden" id="biz-products-inventory" data-go-inventory>Ir a Inventario</button>
                 </div>
                 <div class="ai-pane-actions"><button type="button" class="btn primary ai-pane-save">Guardar</button></div>
               </section>
@@ -539,6 +550,7 @@
                   <span class="sr-only">Dónde estás y horario</span>
                   <textarea id="biz-hours" rows="3" maxlength="10000" placeholder="Medellín, Laureles — lun a sáb 11am-8pm"></textarea>
                 </label>
+                <p class="ai-pane-note hidden" id="biz-hours-note"></p>
                 <div class="ai-pane-actions"><button type="button" class="btn primary ai-pane-save">Guardar</button></div>
               </section>
 
@@ -559,7 +571,7 @@
                   <span>A quién le vendes</span>
                   <textarea id="biz-target" rows="2" maxlength="10000" placeholder="Oficinistas del sector, familias del barrio…"></textarea>
                 </label>
-                <label class="ai-field">
+                <label class="ai-field" id="biz-prices-field">
                   <span>Precios de referencia</span>
                   <textarea id="biz-prices" rows="2" maxlength="10000" placeholder="Almuerzos desde $18.000"></textarea>
                 </label>
@@ -593,12 +605,28 @@
               <section class="ai-pane" data-ai-pane="disponibilidad" data-ai-group="negocio">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Disponibilidad</h3><p>Opcional. Para alojamientos, cabañas o salones: la IA revisa qué fechas están libres antes de ofrecerlas.</p></div>
+                  <div><h3>Disponibilidad</h3><p>Pega el calendario de Booking, Airbnb o Google. La IA mira qué fechas están libres antes de ofrecerlas.</p></div>
+                </header>
+                <ol class="availability-steps">
+                  <li><strong>Booking:</strong> Tarifas y disponibilidad → Sincronizar calendarios → Exportar.</li>
+                  <li><strong>Airbnb:</strong> Calendario → Disponibilidad → Conectar calendarios → Exportar calendario.</li>
+                  <li><strong>Google Calendar:</strong> Configuración del calendario → Dirección secreta en formato iCal.</li>
+                </ol>
+                <ul id="availability-list" class="availability-list"></ul>
+                <button type="button" id="availability-add" class="btn ghost small">+ Agregar otro alojamiento</button>
+                <div class="ai-pane-actions"><button type="button" id="availability-save" class="btn primary">Guardar</button></div>
+                <p id="availability-status" class="ai-save-status muted small"></p>
+              </section>
+
+              <section class="ai-pane" data-ai-pane="pagina" data-ai-group="negocio">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Tu página web</h3><p>La IA lee los cambios de tu página y revisa la disponibilidad que ahí publicas.</p></div>
                 </header>
                 <div class="site-connect">
-                  <h4>Tu página web</h4>
+                  <p id="site-plan-note" class="muted small hidden">Conectar tu página va en el plan Pro.</p>
                   <div id="site-connect-form" class="site-connect-form">
-                    <p class="muted small">Pega el enlace de tu página. Te pediremos iniciar sesión en ella una vez para darle permiso a Omitel.</p>
+                    <p class="muted small">Pega el enlace de tu página. Te pediremos iniciar sesión una vez para que Omitel vea lo que cambias ahí.</p>
                     <label class="ai-field"><span class="sr-only">Enlace de tu página</span><input type="url" id="site-connect-url" maxlength="1000" placeholder="https://tupagina.com" /></label>
                     <button type="button" id="site-connect-btn" class="btn primary small">Conectar</button>
                   </div>
@@ -609,14 +637,44 @@
                   </div>
                   <p id="site-connect-status" class="ai-save-status muted small"></p>
                 </div>
-                <details class="availability-calendars">
-                  <summary>¿Usas Airbnb, Booking o Google Calendar?</summary>
-                  <p class="muted small">También puedes conectar el calendario de cada alojamiento:<br><strong>Airbnb:</strong> Calendario → Disponibilidad → Conectar calendarios → Exportar calendario.<br><strong>Booking:</strong> Tarifas y disponibilidad → Sincronizar calendarios → Exportar.<br><strong>Google Calendar:</strong> Configuración del calendario → Dirección secreta en formato iCal.</p>
-                  <ul id="availability-list" class="availability-list"></ul>
-                  <button type="button" id="availability-add" class="btn ghost small">+ Agregar alojamiento o espacio</button>
-                  <div class="ai-pane-actions"><button type="button" id="availability-save" class="btn primary">Guardar</button></div>
-                  <p id="availability-status" class="ai-save-status muted small"></p>
-                </details>
+              </section>
+
+              <section class="ai-pane" data-ai-pane="cambio" data-ai-group="probar">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Pídele un cambio</h3><p>Dime el cambio, o lo que te está pasando. Te muestro qué queda antes de guardarlo.</p></div>
+                </header>
+                <div class="owner-coach">
+                  <div class="try-ai-suggestions">
+                    <button type="button" class="try-ai-chip" data-coach-chip="La IA les está diciendo algo que no es así: ">Me pasa esto</button>
+                    <button type="button" class="try-ai-chip" data-coach-chip="No ofrezcas domicilio. Solo se recoge en el local.">No digas esto</button>
+                    <button type="button" class="try-ai-chip" data-coach-chip="El precio de lo que más vendo es ">Cambia un precio</button>
+                    <button type="button" class="try-ai-chip" data-coach-chip="Hasta el ">Solo estos días</button>
+                  </div>
+                  <p id="owner-coach-heard" class="owner-coach-heard hidden"></p>
+                  <p id="owner-coach-reply" class="owner-coach-reply hidden"></p>
+                  <button type="button" class="btn ghost hidden" id="owner-coach-go"></button>
+                  <button type="button" class="link-btn hidden" id="owner-coach-restart">Empezar de nuevo</button>
+                  <p id="owner-coach-note" class="owner-coach-note hidden"></p>
+                  <ul id="owner-coach-changes" class="owner-coach-changes hidden"></ul>
+                  <label class="ai-field" id="owner-coach-field">
+                    <span class="sr-only">El cambio o lo que te pasa</span>
+                    <textarea id="owner-coach-input" rows="3" maxlength="2000" placeholder="Ejemplo: la IA les ofrece domicilio y aquí solo se recoge."></textarea>
+                  </label>
+                  <div class="owner-coach-actions" id="owner-coach-compose">
+                    <button type="button" class="btn ghost" id="owner-coach-file-btn">Subir archivo</button>
+                    <button type="button" class="btn primary" id="owner-coach-send">Revisar</button>
+                  </div>
+                  <input type="file" id="owner-coach-file" class="hidden" accept=".xlsx,.xlsm,.csv,.tsv,.docx,.txt,.pdf,.jpg,.jpeg,.png,.webp" />
+                  <p id="owner-coach-file-name" class="owner-coach-file hidden"><span></span><button type="button" class="link-btn" id="owner-coach-file-clear">Quitar</button></p>
+                  <div class="owner-coach-actions hidden" id="owner-coach-confirm">
+                    <button type="button" class="btn ghost" id="owner-coach-cancel">No guardar</button>
+                    <button type="button" class="btn primary" id="owner-coach-apply">Guardar</button>
+                  </div>
+                  <p id="owner-coach-status" class="ai-save-status muted small"></p>
+                  <button type="button" class="btn ghost hidden" id="owner-coach-try">Probar mi IA</button>
+                  <button type="button" class="link-btn hidden" id="owner-coach-undo">Deshacer</button>
+                </div>
               </section>
 
               <section class="ai-pane" data-ai-pane="probar" data-ai-group="probar">
@@ -796,6 +854,11 @@
                 <span class="ai-row-body"><strong data-short="Enviados">Despachados</strong><span class="ai-row-sub" data-ai-sub="done">Los del último mes</span></span>
                 <span class="ai-row-mark" data-ai-mark="done"></span>
               </button>
+              <button type="button" class="ai-row" data-ai-open="siigo">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7.5L19 8v12.5H7z"/><path d="M14.5 3.5V8H19"/><path d="M9.5 12h5M9.5 15.5h5"/></svg></span>
+                <span class="ai-row-body"><strong data-short="Siigo">Siigo</strong><span class="ai-row-sub" data-ai-sub="siigo">Factura electrónica</span></span>
+                <span class="ai-row-mark" data-ai-mark="siigo"></span>
+              </button>
             </nav>
 
             <div class="ai-detail">
@@ -843,7 +906,190 @@
                 <div id="orders-done" class="orders-list"></div>
                 <p id="orders-done-empty" class="muted small hidden">Todavía no has despachado nada.</p>
               </section>
+              <section class="ai-pane orders-section" data-ai-pane="siigo">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Siigo</h3><p>Cuando el pago ya está confirmado, emites la factura electrónica desde el pedido.</p></div>
+                </header>
+                <section id="siigo-connect" class="site-connect siigo-connect">
+                  <h4>Facturación en Siigo</h4>
+                  <p class="muted small">Omitel le pide la factura a Siigo y Siigo la envía a la DIAN. El PDF no es un recibo interno: es la factura de tu cuenta de Siigo.</p>
+                  <p id="siigo-plan-note" class="muted small hidden">Conectar Siigo va en el plan Escala.</p>
+                  <div id="siigo-connect-form" class="site-connect-form">
+                    <p class="muted small">En Siigo Nube: Alianzas → Mi Credencial API. Pega el usuario y la llave. El producto, el comprobante y el vendedor tienen que existir allá.</p>
+                    <label class="ai-field"><span>Usuario de Siigo</span><input type="email" id="siigo-username" maxlength="180" placeholder="correo de Siigo" autocomplete="off" /></label>
+                    <label class="ai-field"><span>Llave de la API</span><input type="password" id="siigo-access-key" maxlength="200" placeholder="Llave de Siigo" autocomplete="off" /></label>
+                    <button type="button" id="siigo-connect-btn" class="btn primary small">Conectar Siigo</button>
+                  </div>
+                  <div id="siigo-connected" class="hidden">
+                    <p><strong id="siigo-connected-name"></strong> <span id="siigo-connected-state" class="muted small"></span></p>
+                    <p id="siigo-connected-note" class="muted small"></p>
+                    <div id="siigo-defaults" class="siigo-defaults">
+                      <label class="ai-field"><span>Comprobante</span><select id="siigo-document"></select></label>
+                      <label class="ai-field"><span>Vendedor</span><select id="siigo-seller"></select></label>
+                      <label class="ai-field"><span>Medio de pago</span><select id="siigo-payment"></select></label>
+                      <label class="ai-field"><span>Impuesto</span><select id="siigo-tax"></select></label>
+                      <label class="ai-field"><span>Producto de la factura</span><select id="siigo-product"></select></label>
+                      <button type="button" id="siigo-defaults-btn" class="btn primary small">Guardar datos de la factura</button>
+                    </div>
+                    <button type="button" id="siigo-refresh" class="btn ghost small">Actualizar desde Siigo</button>
+                    <button type="button" id="siigo-disconnect" class="link-btn">Desconectar</button>
+                  </div>
+                  <p id="siigo-agent-note" class="muted small hidden">Pídele al dueño que conecte Siigo.</p>
+                  <p id="siigo-status" class="ai-save-status muted small"></p>
+                </section>
+              </section>
               <p id="orders-status" class="ai-save-status muted small"></p>
+            </div>
+          </div>
+
+          <div id="quotes-panel" class="appointments-panel quotes-panel split-view phone-tabs hidden">
+            <nav class="ai-list" aria-label="Cotizador">
+              <header class="ai-list-head">
+                <h2>Cotizador</h2>
+                <p class="ai-list-status" id="quotes-list-status">Cotizaciones con tu marca.</p>
+              </header>
+              <button type="button" class="ai-row" data-ai-open="nueva">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+                <span class="ai-row-body"><strong>Nueva cotización</strong><span class="ai-row-sub">Ármala y mira el PDF</span></span>
+              </button>
+              <button type="button" class="ai-row" data-ai-open="cotizaciones">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16H7zM9 8h6M9 12h6M9 16h3"/></svg></span>
+                <span class="ai-row-body"><strong>Cotizaciones</strong><span class="ai-row-sub" data-ai-sub="cotizaciones">Las que ya armaste</span></span>
+                <span class="ai-row-mark" data-ai-mark="cotizaciones"></span>
+              </button>
+              <button type="button" class="ai-row" data-ai-open="recibos">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg></span>
+                <span class="ai-row-body"><strong>Recibos</strong><span class="ai-row-sub" data-ai-sub="recibos">Después de confirmar el pago</span></span>
+                <span class="ai-row-mark" data-ai-mark="recibos"></span>
+              </button>
+              <button type="button" class="ai-row" data-ai-open="datos">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11H4zM9 20v-6h6v6"/></svg></span>
+                <span class="ai-row-body"><strong>Tu marca</strong><span class="ai-row-sub" data-ai-sub="datos">Logo, nombre y datos</span></span>
+              </button>
+            </nav>
+            <div class="ai-detail">
+              <section class="ai-pane" data-ai-pane="locked">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Cotizador</h3><p>El cotizador va en el plan Pro.</p></div>
+                </header>
+                <p class="muted">Con Pro armas una cotización en PDF, se la mandas al cliente por WhatsApp y, cuando confirmas que el pago llegó, le generas el recibo.</p>
+              </section>
+              <section class="ai-pane quote-builder" data-ai-pane="nueva">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Nueva cotización</h3><p>La armas tú o se la pides a la IA. Al lado ves el PDF.</p></div>
+                </header>
+                <div class="quote-workspace">
+                  <form id="quote-form" class="quote-form">
+                    <div class="quote-assist">
+                      <label class="ai-field">Pídeselo a la IA
+                        <textarea id="quote-assist-text" rows="2" maxlength="1000" placeholder="Para Laura, 2 mantenimientos a 80.000"></textarea>
+                      </label>
+                      <button type="button" id="quote-assist-btn" class="btn ghost">Armar cotización</button>
+                      <p id="quote-assist-status" class="muted small"></p>
+                    </div>
+                    <label class="ai-field">Cliente
+                      <input type="text" id="quote-client" maxlength="255" placeholder="Nombre del cliente" required />
+                    </label>
+                    <div id="quote-lines" class="quote-lines"></div>
+                    <button type="button" id="quote-add-line" class="btn ghost small">Agregar otra línea</button>
+                    <label class="ai-field">Condiciones
+                      <textarea id="quote-notes" rows="2" maxlength="1000" placeholder="Qué incluye, cómo se paga, cuándo se entrega"></textarea>
+                    </label>
+                    <details class="quote-more">
+                      <summary>Teléfono, chat y validez</summary>
+                      <label class="ai-field">Teléfono
+                        <input type="text" id="quote-phone" maxlength="64" placeholder="Opcional" />
+                      </label>
+                      <label class="ai-field">Chat para enviarla
+                        <select id="quote-chat"><option value="">Elegir después</option></select>
+                      </label>
+                      <label class="ai-field">Vale por (días)
+                        <input type="number" id="quote-days" min="1" max="90" value="8" />
+                      </label>
+                    </details>
+                    <p id="quote-total" class="quote-total">Total $ 0</p>
+                    <div class="ai-pane-actions">
+                      <button type="submit" class="btn primary" id="quote-save-btn">Guardar cotización</button>
+                      <button type="button" class="btn ghost hidden" id="quote-new-btn">Otra cotización</button>
+                    </div>
+                  </form>
+                  <aside class="quote-preview-wrap" aria-label="Vista previa del PDF">
+                    <div class="quote-preview-toolbar">
+                      <p class="quote-preview-label">Así le llega</p>
+                      <div class="quote-model-switch segmented" role="radiogroup" aria-label="Modelo del documento">
+                        <label>
+                          <input type="radio" name="quote-model" id="quote-model-quote" value="quote" checked />
+                          <span>Cotización</span>
+                        </label>
+                        <label>
+                          <input type="radio" name="quote-model" id="quote-model-receipt" value="receipt" />
+                          <span>Recibo</span>
+                        </label>
+                      </div>
+                    </div>
+                    <article id="quote-preview" class="quote-sheet"></article>
+                    <div class="quote-preview-actions">
+                      <button type="button" class="btn ghost hidden" id="quote-open-pdf">Abrir PDF</button>
+                      <button type="button" class="btn primary hidden" id="quote-send">Enviar por WhatsApp</button>
+                    </div>
+                    <p class="quote-preview-hint muted small">El PDF real sale igual a esta hoja.</p>
+                  </aside>
+                </div>
+                <p id="quote-form-status" class="ai-save-status muted small"></p>
+              </section>
+              <section class="ai-pane" data-ai-pane="cotizaciones">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Cotizaciones</h3><p>Descárgalas o mándalas por WhatsApp.</p></div>
+                </header>
+                <div id="quotes-list" class="orders-list"></div>
+                <p id="quotes-empty" class="muted small hidden">Todavía no hay cotizaciones.</p>
+              </section>
+              <section class="ai-pane" data-ai-pane="recibos">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Recibos</h3><p>Se emiten desde un pedido, cuando confirmas que el pago llegó.</p></div>
+                </header>
+                <div id="receipts-list" class="orders-list"></div>
+                <p id="receipts-empty" class="muted small hidden">Todavía no has emitido recibos.</p>
+              </section>
+              <section class="ai-pane" data-ai-pane="datos">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Tu marca</h3><p>El logo y estos datos salen en cada cotización y cada recibo.</p></div>
+                </header>
+                <div class="quote-logo-row">
+                  <img id="quote-logo-preview" class="quote-logo-preview hidden" alt="Logo del negocio" />
+                  <div>
+                    <label class="btn ghost small" for="quote-logo-file">Subir logo</label>
+                    <input type="file" id="quote-logo-file" accept="image/png,image/jpeg,image/webp" hidden />
+                    <button type="button" id="quote-logo-remove" class="btn ghost small hidden">Quitar logo</button>
+                  </div>
+                </div>
+                <label class="ai-field">Nombre en el documento
+                  <input type="text" id="quote-brand-name" maxlength="120" placeholder="El nombre de tu negocio" />
+                </label>
+                <label class="ai-field">Frase corta
+                  <input type="text" id="quote-tagline" maxlength="160" placeholder="Opcional. Ej. Taller desde 2014" />
+                </label>
+                <label class="ai-field">NIT
+                  <input type="text" id="quote-nit" maxlength="40" placeholder="Opcional" />
+                </label>
+                <label class="ai-field">Teléfono del negocio
+                  <input type="text" id="quote-biz-phone" maxlength="40" placeholder="Opcional" />
+                </label>
+                <label class="ai-field">Dirección
+                  <input type="text" id="quote-address" maxlength="200" placeholder="Opcional" />
+                </label>
+                <div class="ai-pane-actions">
+                  <button type="button" id="quote-identity-save" class="btn primary">Guardar datos</button>
+                </div>
+                <p id="quote-identity-status" class="ai-save-status muted small"></p>
+              </section>
+              <p id="quotes-status" class="ai-save-status muted small"></p>
             </div>
           </div>
 
@@ -871,6 +1117,27 @@
             <div class="alert-actions products-actions">
               <button type="button" id="products-import-btn" class="btn ghost small hidden">Crear desde mi catálogo</button>
             </div>
+            <section id="shopify-connect" class="site-connect shopify-connect">
+              <a class="shopify-brand" href="https://www.shopify.com" target="_blank" rel="noopener noreferrer">
+                <img class="shopify-logo shopify-logo-dark" src="/static/panel/shopify-logo-inverted.svg" alt="Shopify" width="112" height="32" />
+                <img class="shopify-logo shopify-logo-light" src="/static/panel/shopify-logo.svg" alt="Shopify" width="112" height="32" />
+              </a>
+              <p class="muted small">La IA lee el precio y el stock de tu tienda. Omitel no es un servicio de Shopify.</p>
+              <p id="shopify-plan-note" class="muted small hidden">Conectar Shopify va en el plan Escala.</p>
+              <div id="shopify-connect-form" class="site-connect-form">
+                <p class="muted small">En Shopify: Configuración → Apps → Desarrollar apps. Crea una app con permiso de lectura de productos e inventario, instálala y pega aquí el dominio y el token.</p>
+                <label class="ai-field"><span class="sr-only">Dominio de la tienda</span><input type="text" id="shopify-shop" maxlength="120" placeholder="mitienda.myshopify.com" autocomplete="off" /></label>
+                <label class="ai-field"><span class="sr-only">Token de Shopify</span><input type="password" id="shopify-token" maxlength="200" placeholder="Token de la app" autocomplete="off" /></label>
+                <button type="button" id="shopify-connect-btn" class="btn primary small">Conectar Shopify</button>
+              </div>
+              <div id="shopify-connected" class="hidden">
+                <p><strong id="shopify-connected-name"></strong> <span id="shopify-connected-state" class="muted small"></span></p>
+                <p id="shopify-connected-note" class="muted small"></p>
+                <button type="button" id="shopify-sync" class="btn ghost small">Actualizar catálogo</button>
+                <button type="button" id="shopify-disconnect" class="link-btn">Desconectar</button>
+              </div>
+              <p id="shopify-status" class="ai-save-status muted small"></p>
+            </section>
             <p id="products-status" class="ai-save-status muted small"></p>
           </div>
 
@@ -882,7 +1149,7 @@
               </header>
               <button type="button" class="ai-row" data-ai-open="agenda">
                 <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16V20H4zM4 10h16M8 4v4M16 4v4"/></svg></span>
-                <span class="ai-row-body"><strong>Agenda</strong><span class="ai-row-sub" data-ai-sub="agenda">Qué está libre y qué ocupado</span></span>
+                <span class="ai-row-body"><strong>Agenda</strong><span class="ai-row-sub" data-ai-sub="agenda">Las citas del día</span></span>
                 <span class="ai-row-mark" data-ai-mark="agenda"></span>
               </button>
               <button type="button" class="ai-row" data-ai-open="horario">
@@ -905,6 +1172,10 @@
                     <h3 id="appointments-day-heading">Agenda</h3>
                     <p id="appointments-today-label" class="appointments-day-date">—</p>
                   </div>
+                  <button type="button" id="agenda-google-btn" class="btn ghost small agenda-google-btn" aria-haspopup="dialog" aria-label="Poner las citas en tu Google">
+                    <svg class="google-g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                    <span data-google-label>Google</span>
+                  </button>
                   <div class="appointments-day-nav">
                     <button type="button" id="appointments-prev-day" class="btn ghost small" title="Día anterior" aria-label="Día anterior">‹</button>
                     <button type="button" id="appointments-today-btn" class="btn ghost small">Hoy</button>
@@ -912,13 +1183,17 @@
                   </div>
                 </header>
                 <p id="schedule-ai-off" class="appointments-ai-off hidden">La IA no está agendando: cuando piden cita, el chat te llega a ti. <button type="button" class="link-btn" data-ai-open="horario">Activarla</button></p>
-                <div class="results-slot hidden"></div>
+                <div class="appointments-scope" id="appointments-scope" role="tablist" aria-label="Qué citas ver">
+                  <button type="button" class="appointments-scope-btn active" role="tab" aria-selected="true" data-scope="day">Este día</button>
+                  <button type="button" class="appointments-scope-btn" role="tab" aria-selected="false" data-scope="upcoming">Próximas</button>
+                </div>
                 <div id="appointments-staff-chips" class="appointments-staff-chips hidden" role="tablist" aria-label="Agenda de"></div>
                 <ul class="appointments-slot-list" id="appointments-slot-list">
                   <li class="skel-card" aria-hidden="true"><span class="skel" style="width:40%"></span><span class="skel skel-sm" style="width:65%"></span></li><li class="skel-card" aria-hidden="true"><span class="skel" style="width:40%"></span><span class="skel skel-sm" style="width:65%"></span></li><li class="skel-card" aria-hidden="true"><span class="skel" style="width:40%"></span><span class="skel skel-sm" style="width:65%"></span></li>
                 </ul>
                 <div class="ai-pane-actions"><button type="button" id="appointments-add-btn" class="btn primary">+ Nueva cita</button></div>
                 <p id="appointments-load-status" class="appointments-status muted small"></p>
+                <div class="results-slot hidden"></div>
               </section>
 
               <section class="ai-pane appointments-schedule-pane" data-ai-pane="horario">
@@ -954,13 +1229,6 @@
                   <span>
                     <strong>La IA agenda citas sola</strong>
                     <span class="muted small">Mira los horarios libres, ofrece opciones y agenda.</span>
-                  </span>
-                </label>
-                <label class="appointments-ai-toggle">
-                  <input type="checkbox" id="schedule-reminders" checked />
-                  <span>
-                    <strong>Recordarle la cita al cliente</strong>
-                    <span class="muted small">Le llega un WhatsApp 2 horas antes.</span>
                   </span>
                 </label>
                 <details class="ai-more ai-pane-more">
@@ -1041,6 +1309,36 @@
       </div>
     </div>
 
+    <!-- Google, desde la agenda -->
+    <div id="calendar-modal" class="modal hidden">
+      <div class="modal-backdrop" id="calendar-modal-backdrop"></div>
+      <div class="modal-card calendar-modal-card" role="dialog" aria-modal="true" aria-labelledby="calendar-modal-title">
+        <button id="calendar-modal-close" class="modal-close" type="button" aria-label="Cerrar">×</button>
+        <h3 id="calendar-modal-title">
+          <svg class="google-g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+          Google
+        </h3>
+        <p id="calendar-intro" class="muted small">Conecta Google una vez. Omitel crea el calendario Citas en tu cuenta y pone ahí cada cita. No lee tus otros eventos.</p>
+        <p id="calendar-account" class="muted small">Todavía no está conectado.</p>
+        <div class="ai-pane-actions">
+          <button type="button" id="calendar-connect-btn" class="btn primary calendar-connect-btn">
+            <svg class="google-g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+            Conectar Google
+          </button>
+          <button type="button" id="calendar-disconnect-btn" class="btn ghost hidden">Desconectar</button>
+          <button type="button" id="calendar-plan-btn" class="btn primary hidden">Ver planes</button>
+        </div>
+        <label class="appointments-ai-toggle hidden" id="calendar-meet-row">
+          <input type="checkbox" id="calendar-meet" />
+          <span>
+            <strong>Enlace de Meet en cada cita</strong>
+            <span class="muted small">La IA se lo manda al cliente en el mismo chat. Si quien atiende ya tiene su sala, se usa esa.</span>
+          </span>
+        </label>
+        <p id="calendar-status" class="appointments-status muted small"></p>
+      </div>
+    </div>
+
     <!-- Modal cita -->
     <div id="appointment-modal" class="modal hidden">
       <div class="modal-backdrop" id="appointment-modal-backdrop"></div>
@@ -1066,6 +1364,7 @@
           <label id="appointment-staff-field" class="hidden">
             <span class="field-label">Atiende</span>
             <select id="appointment-staff"></select>
+            <span class="field-hint" id="appointment-staff-hint">Si no eliges, queda con quien esté libre.</span>
           </label>
           <label>
             <span class="field-label">Cliente</span>
@@ -1074,6 +1373,11 @@
           <label>
             <span class="field-label">Teléfono <span class="field-optional">Opcional</span></span>
             <input type="tel" id="appointment-phone" maxlength="64" placeholder="300 123 4567" autocomplete="off" />
+          </label>
+          <label>
+            <span class="field-label">Enlace de la llamada <span class="field-optional">Opcional</span></span>
+            <input type="url" id="appointment-meeting" maxlength="500" placeholder="https://meet.google.com/…" autocomplete="off" inputmode="url" />
+            <span class="field-hint">Si quien atiende tiene su sala, se pone sola.</span>
           </label>
           <label>
             <span class="field-label">Observaciones</span>
@@ -1106,6 +1410,11 @@
             <span class="field-label">WhatsApp para avisos <span class="field-optional">Opcional</span></span>
             <input type="tel" id="staff-phone" maxlength="32" placeholder="300 123 4567" autocomplete="off" />
             <span class="field-hint">Le escribimos cuando le agendan, mueven o cancelan una cita.</span>
+          </label>
+          <label>
+            <span class="field-label">Enlace de sus llamadas <span class="field-optional">Opcional</span></span>
+            <input type="url" id="staff-meeting" maxlength="500" placeholder="https://meet.google.com/…" autocomplete="off" inputmode="url" />
+            <span class="field-hint">Se agrega solo a las citas que le asignen.</span>
           </label>
 
           <fieldset class="staff-fieldset">
@@ -1257,6 +1566,6 @@
       </div>
     </form>
   </dialog>
-  <script src="/static/panel/app.js?v=230"></script>
+  <script src="/static/panel/app.js?v=266"></script>
 </body>
 </html>

@@ -55,8 +55,7 @@ _IMPORT_CATALOG_HINT = (
     "Ya subiste tu catálogo: impórtalo a Inventario con un clic y revisa que los precios estén bien."
 )
 _SERVICE_PRICES_HINT = (
-    "Escribe en «Qué vendes» el precio de cada servicio: «Corte $25.000, barba $15.000». "
-    "Si también vendes productos, cárgalos en Inventario."
+    "Escribe en «Qué vendes» el precio de cada servicio: «Corte $25.000, barba $15.000»."
 )
 
 
@@ -85,7 +84,8 @@ def _missing_keys(answers: dict, products: list[Product], has_catalog: bool, boo
     if _only_bookings(products, booking):
         written = f"{answers.get('products_services', '')} {answers.get('price_range', '')}"
         if not _WRITTEN_PRICE_RE.search(written):
-            missing["prices"] = _IMPORT_CATALOG_HINT if has_catalog else _SERVICE_PRICES_HINT
+            # Con citas y sin productos, el precio va junto al servicio. Inventario es para lo que se despacha.
+            missing["prices"] = _SERVICE_PRICES_HINT
     elif not products:
         # Sin inventario: aún pide cargar productos (o importar catálogo).
         missing["prices"] = _IMPORT_CATALOG_HINT if has_catalog else ""

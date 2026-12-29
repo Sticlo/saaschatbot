@@ -49,6 +49,11 @@ class SubscriptionSummaryResponse(BaseModel):
     renewal_failing: bool = False
     cancel_at_period_end: bool = False
     cancelled_at: Optional[datetime] = None
+    google_calendar_allowed: bool = True
+    shopify_allowed: bool = False
+    siigo_allowed: bool = False
+    site_connection_allowed: bool = False
+    quotes_allowed: bool = False
 
 
 class ChangePasswordRequest(BaseModel):

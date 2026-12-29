@@ -9,6 +9,7 @@ from app.application.ai.ai_human_service import (
     other_side_bot_reason,
     robot_phrases,
     says_it_is_a_bot,
+    close_correction,
     style_correction,
     without_robot_phrases,
 )
@@ -25,6 +26,17 @@ def test_robot_phrases_are_caught_and_human_ones_pass():
     assert robot_phrases("Entiendo perfectamente tu situación. Quedo atento!!")
     assert robot_phrases("No dudes en escribirme, ¿en qué más te puedo ayudar?")
     assert not robot_phrases("Listo, el sábado a las 3 te queda perfecto. ¿Te lo separo?")
+
+
+def test_a_goodbye_after_the_client_will_think_gets_rewritten():
+    stall = "Ok voy a revisar entonces gracias"
+    weak = "Con gusto. Cuando revises me cuentas cuál te gustó y te la apartamos para el sábado 16."
+    assert "no cerró" in close_correction(weak, stall)
+    strong = "La Deluxe queda en $550.000. ¿Te la aparto para el sábado 16 mientras la revisas?"
+    assert close_correction(strong, stall) == ""
+    assert close_correction("Listo, aquí te esperamos.", "Estaré ya avisándole")
+    assert close_correction("Listo, aquí te esperamos.", "No gracias") == ""
+    assert close_correction("La sencilla queda en $55.000.", "¿Cuánto vale?") == ""
 
 
 def test_style_correction_asks_for_a_rewrite_only_when_needed():

@@ -14,6 +14,7 @@ from app.application.ai.ai_usage_service import (
     daily_reply_limit,
     get_daily_reply_count,
 )
+from app.application.billing.plan_service import google_calendar_allowed
 from app.application.billing.subscription_service import (
     activate_paid_subscription,
     build_subscription_summary,
@@ -626,7 +627,10 @@ def tenant_detail(db: Session, tenant: Tenant) -> dict[str, Any]:
             "features": sub.plan.features if sub and sub.plan else {},
         },
         "overrides": overrides,
-        "features": {key: feature_allowed(tenant, key) for key in FEATURES},
+        "features": {
+            **{key: feature_allowed(tenant, key) for key in FEATURES},
+            "google_calendar": google_calendar_allowed(db, tenant),
+        },
         "catalog": {"features": FEATURES, "limits": LIMITS},
     }
 

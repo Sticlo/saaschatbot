@@ -32,6 +32,8 @@ from app.domain.entities.order import Order
 from app.domain.entities.outbound import Campaign, Exclusion, Lead, SendQueueItem
 from app.domain.entities.plan import DEFAULT_PLAN_ID, Plan
 from app.domain.entities.product import Product
+from app.domain.entities.sales_document import SalesDocument
+from app.domain.entities.siigo_invoice import SiigoInvoice
 from app.domain.entities.staff import StaffMember
 from app.domain.entities.subscription import Subscription
 from app.domain.entities.tenant import Tenant, TenantProfile
@@ -71,6 +73,8 @@ __all__ = [
     "Order",
     "Plan",
     "Product",
+    "SalesDocument",
+    "SiigoInvoice",
     "SendQueueStatus",
     "StaffMember",
     "Subscription",

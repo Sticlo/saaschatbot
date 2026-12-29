@@ -120,6 +120,11 @@ def test_admin_lists_and_opens_any_company(client: TestClient, admin_and_client)
     assert detail["features"] == {
         "ai_replies": True,
         "ai_booking": True,
+        "google_calendar": True,
+        "shopify": True,
+        "siigo": True,
+        "site_connection": True,
+        "quotes": True,
         "catalog_files": True,
         "chat_assignees": False,
     }
@@ -243,7 +248,7 @@ def test_unlimited_plan_never_expires_nor_charges(client: TestClient, admin_and_
         expire_lapsed_subscriptions(db, now=datetime.now(timezone.utc) + timedelta(days=3650))
     detail = client.get(f"/api/v1/platform/tenants/{customer['tenant_id']}", headers=admin["headers"]).json()
     assert detail["subscription"]["is_paid"] is True
-    assert detail["limits"]["ai_daily_replies"] == 400
+    assert detail["limits"]["ai_daily_replies"] == 1_600
 
 
 @requires_db

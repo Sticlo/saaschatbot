@@ -50,6 +50,7 @@ export interface SubscriptionSummary {
     slug: string;
     name: string;
     price_cop?: number;
+    max_team_members?: number;
   };
   trial_ends_at?: string | null;
   trial_days_left?: number | null;

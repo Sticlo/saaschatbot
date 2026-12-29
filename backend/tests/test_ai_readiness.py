@@ -81,6 +81,12 @@ def test_booking_business_does_not_need_inventory_or_delivery():
     no_prices = readiness_from({**barber, "products_services": "Cortes y barba"}, [], booking=True)
     assert _missing_keys_of(no_prices) == ["prices"]
     assert "Corte $25.000" in _item(no_prices, "prices")["hint"]
+    assert "Inventario" not in _item(no_prices, "prices")["hint"]
+
+    # Un catálogo subido no manda a la barbería a Inventario: el precio se escribe con el servicio.
+    catalog = readiness_from({**barber, "products_services": "Cortes y barba"}, [], booking=True, has_catalog=True)
+    assert "action" not in _item(catalog, "prices")
+    assert "Corte $25.000" in _item(catalog, "prices")["hint"]
 
     # Agenda y además vende productos sin precio: no bloquea precios; sí pide envíos.
     cera = SimpleNamespace(name="Cera para cabello", price_cop=None)

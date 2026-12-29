@@ -93,6 +93,47 @@ def repeats_last_question(reply: str, previous: str) -> bool:
     return len(a & b) / min(len(a), len(b)) >= 0.6
 
 
+_STALL_RE = re.compile(
+    r"\b(?:lo pienso|lo voy a pensar|dejame pensarlo|voy a pensarlo|voy a revisar|lo reviso|"
+    r"lo miro|lo consulto|te aviso|te confirmo luego|despues te (?:aviso|escribo|confirmo)|"
+    r"estare avisando|estare ya avisandole|avisandole|luego te digo|mas tarde te|"
+    r"dejame ver|lo hablo con)\b"
+)
+_CLEAR_NO_RE = re.compile(
+    r"\b(?:no gracias|no me interesa|no quiero|ya no|no necesito|no insistas)\b"
+)
+_WEAK_CLOSE_RE = re.compile(
+    r"\b(?:aqui te esperamos|cuando quieras|cuando quiera|cualquier cosa|"
+    r"me escribes|que tengas|aqui estamos pendientes|con gusto)\b"
+)
+_NEXT_STEP_RE = re.compile(
+    r"\b(?:apart|separ|reserv|abono|sena|agend|pedido|como pagar|te la dejo|te lo dejo|"
+    r"local|visita|pasar|cita|cual te|para que fecha|cuantas)\w*"
+)
+
+
+def close_correction(reply: str, client_text: str = "") -> str:
+    """Si el cliente se fue a pensarlo y la IA se despidió, pide reescribir el cierre."""
+    client = _plain(client_text)
+    text = _plain(reply)
+    if not client or not text or _CLEAR_NO_RE.search(client):
+        return ""
+    if not _STALL_RE.search(client):
+        return ""
+    asked = "?" in (reply or "")
+    has_next = bool(_NEXT_STEP_RE.search(text))
+    weak = bool(_WEAK_CLOSE_RE.search(text)) or not asked or not has_next
+    if not weak:
+        return ""
+    return (
+        "El cliente no cerró: dijo que lo va a pensar, revisar o avisar. No te despidas ni digas "
+        "que lo esperas. En un mensaje corto deja la opción que ya estaba mirando, usa una ventaja "
+        "que este negocio ya tenga escrita y pide el siguiente paso de ESE negocio. Una sola pregunta. "
+        "No inventes descuentos ni ofrezcas apartar si este negocio no aparta. "
+        "Escríbela otra vez en el mismo formato JSON."
+    )
+
+
 def style_correction(reply: str, previous_reply: str = "") -> str:
     """Nota para que la IA reescriba su respuesta; vacío si suena a persona."""
     problems = []

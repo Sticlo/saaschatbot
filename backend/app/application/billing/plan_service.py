@@ -38,6 +38,11 @@ LEGACY_PLAN = {
         # Los 3 negocios actuales superan 400 respuestas en un día pico. 0 = sin tope diario.
         "ai_daily_replies": 0,
         "ai_monthly_replies": 20_000,
+        "google_calendar": True,
+        "shopify": False,
+        "siigo": False,
+        "site_connection": True,
+        "quotes": True,
     },
 }
 
@@ -46,66 +51,193 @@ PUBLIC_PLANS: list[dict[str, Any]] = [
         "id": uuid.UUID("a0000000-0000-4000-8000-000000000010"),
         "slug": "basico",
         "name": "Básico",
-        "description": (
-            "Unos 45 a 50 chats al día. Incluye 5.000 respuestas al mes, "
-            "cerca de 1.400 conversaciones."
-        ),
-        "price_cop": 199_000,
-        "price_usd_cents": 5_000,
-        "max_team_members": 5,
+        "description": "La IA atiende tu WhatsApp, agenda citas y te avisa cuando alguien quiere comprar.",
+        "price_cop": 300_000,
+        "price_usd_cents": 8_900,
+        "max_team_members": 2,
         "sort_order": 0,
         "features": {
             **PLAN_FEATURES,
             "tier": "basico",
-            "ai_monthly_replies": 5_000,
-            "ai_daily_replies": 400,
-            "estimated_chats_month": 1_400,
-            "chats_per_day_label": "45 a 50",
+            "ai_monthly_replies": 20_000,
+            "ai_daily_replies": 1_600,
+            "google_calendar": False,
+            "shopify": False,
+            "siigo": False,
+            "site_connection": False,
+            "quotes": False,
         },
     },
     {
         "id": uuid.UUID("a0000000-0000-4000-8000-000000000011"),
         "slug": "pro",
         "name": "Pro",
-        "description": (
-            "Unos 110 a 120 chats al día. Incluye 12.000 respuestas al mes, "
-            "cerca de 3.400 conversaciones."
-        ),
-        "price_cop": 290_000,
-        "price_usd_cents": 7_300,
+        "description": "Todo lo de Básico, más Google Calendar, tu página, el cotizador y los recibos.",
+        "price_cop": 369_000,
+        "price_usd_cents": 10_900,
         "max_team_members": 5,
         "sort_order": 1,
         "features": {
             **PLAN_FEATURES,
             "tier": "pro",
-            "ai_monthly_replies": 12_000,
-            "ai_daily_replies": 400,
-            "estimated_chats_month": 3_400,
-            "chats_per_day_label": "110 a 120",
+            "ai_monthly_replies": 32_000,
+            "ai_daily_replies": 2_600,
+            "google_calendar": True,
+            "shopify": False,
+            "siigo": False,
+            "site_connection": True,
+            "quotes": True,
         },
     },
     {
         "id": uuid.UUID("a0000000-0000-4000-8000-000000000012"),
         "slug": "escala",
         "name": "Escala",
-        "description": (
-            "Unos 200 chats al día o más. Incluye 22.000 respuestas al mes, "
-            "cerca de 6.200 conversaciones."
-        ),
-        "price_cop": 390_000,
-        "price_usd_cents": 9_800,
-        "max_team_members": 5,
+        "description": "Todo lo de Pro, más conectar Shopify y Siigo, y más cupo para el equipo.",
+        "price_cop": 459_000,
+        "price_usd_cents": 13_600,
+        "max_team_members": 10,
         "sort_order": 2,
         "features": {
             **PLAN_FEATURES,
             "tier": "escala",
-            "ai_monthly_replies": 22_000,
-            "ai_daily_replies": 400,
-            "estimated_chats_month": 6_200,
-            "chats_per_day_label": "200 o más",
+            "ai_monthly_replies": 45_000,
+            "ai_daily_replies": 3_600,
+            "google_calendar": True,
+            "shopify": True,
+            "siigo": True,
+            "site_connection": True,
+            "quotes": True,
         },
     },
 ]
+
+
+GOOGLE_PLAN_MESSAGE = "Conectar Google va en el plan Pro."
+SHOPIFY_PLAN_MESSAGE = "Conectar Shopify va en el plan Escala."
+SIIGO_PLAN_MESSAGE = "Conectar Siigo va en el plan Escala."
+SITE_PLAN_MESSAGE = "Conectar tu página va en el plan Pro."
+QUOTES_PLAN_MESSAGE = "El cotizador va en el plan Pro."
+
+
+def google_calendar_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
+    """Google Calendar: en la prueba, en Pro, en Escala y en el plan de los clientes actuales.
+
+    Básico incluye las citas, no la conexión con Google. Un ajuste de plataforma puede darla o quitarla.
+    """
+    if tenant is None:
+        return False
+    from app.application.billing.subscription_service import get_tenant_subscription, trial_is_running
+    from app.application.platform.tenant_overrides import tenant_overrides
+
+    features = tenant_overrides(tenant).get("features")
+    if isinstance(features, dict) and "google_calendar" in features:
+        return bool(features["google_calendar"])
+    subscription = get_tenant_subscription(db, tenant.id)
+    if subscription is not None and trial_is_running(subscription):
+        return True
+    plan = subscription.plan if subscription is not None else None
+    plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
+    if "google_calendar" in plan_features:
+        return bool(plan_features["google_calendar"])
+    return (plan.slug if plan is not None else "") in {"pro", "escala", "actual"}
+
+
+def site_connection_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
+    """La página web: en la prueba, en Pro, en Escala y en el plan de los clientes actuales."""
+    if tenant is None:
+        return False
+    from app.application.billing.subscription_service import get_tenant_subscription, trial_is_running
+    from app.application.platform.tenant_overrides import tenant_overrides
+
+    features = tenant_overrides(tenant).get("features")
+    if isinstance(features, dict) and "site_connection" in features:
+        return bool(features["site_connection"])
+    subscription = get_tenant_subscription(db, tenant.id)
+    if subscription is not None and trial_is_running(subscription):
+        return True
+    plan = subscription.plan if subscription is not None else None
+    plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
+    if "site_connection" in plan_features:
+        return bool(plan_features["site_connection"])
+    return (plan.slug if plan is not None else "") in {"pro", "escala", "actual"}
+
+
+def quotes_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
+    """Cotizador y recibos: en la prueba, en Pro, en Escala y en el plan de los clientes actuales."""
+    if tenant is None:
+        return False
+    from app.application.billing.subscription_service import get_tenant_subscription, trial_is_running
+    from app.application.platform.tenant_overrides import tenant_overrides
+
+    features = tenant_overrides(tenant).get("features")
+    if isinstance(features, dict) and "quotes" in features:
+        return bool(features["quotes"])
+    subscription = get_tenant_subscription(db, tenant.id)
+    if subscription is not None and trial_is_running(subscription):
+        return True
+    plan = subscription.plan if subscription is not None else None
+    plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
+    if "quotes" in plan_features:
+        return bool(plan_features["quotes"])
+    return (plan.slug if plan is not None else "") in {"pro", "escala", "actual"}
+
+
+def shopify_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
+    """Shopify: en la prueba y en Escala. Un ajuste de plataforma puede darlo o quitarlo."""
+    if tenant is None:
+        return False
+    from app.application.billing.subscription_service import get_tenant_subscription, trial_is_running
+    from app.application.platform.tenant_overrides import tenant_overrides
+
+    features = tenant_overrides(tenant).get("features")
+    if isinstance(features, dict) and "shopify" in features:
+        return bool(features["shopify"])
+    subscription = get_tenant_subscription(db, tenant.id)
+    if subscription is not None and trial_is_running(subscription):
+        return True
+    plan = subscription.plan if subscription is not None else None
+    plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
+    if "shopify" in plan_features:
+        return bool(plan_features["shopify"])
+    return (plan.slug if plan is not None else "") == "escala"
+
+
+def siigo_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
+    """Siigo: en la prueba y en Escala. Un ajuste de plataforma puede darlo o quitarlo."""
+    if tenant is None:
+        return False
+    from app.application.billing.subscription_service import get_tenant_subscription, trial_is_running
+    from app.application.platform.tenant_overrides import tenant_overrides
+
+    features = tenant_overrides(tenant).get("features")
+    if isinstance(features, dict) and "siigo" in features:
+        return bool(features["siigo"])
+    subscription = get_tenant_subscription(db, tenant.id)
+    if subscription is not None and trial_is_running(subscription):
+        return True
+    plan = subscription.plan if subscription is not None else None
+    plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
+    if "siigo" in plan_features:
+        return bool(plan_features["siigo"])
+    return (plan.slug if plan is not None else "") == "escala"
+
+
+def team_member_limit(db: Session, tenant: Optional[Tenant]) -> int:
+    """Asesores del plan. Un ajuste de plataforma puede subir o bajar el tope."""
+    if tenant is None:
+        return 5
+    from app.application.billing.subscription_service import get_tenant_subscription
+    from app.application.platform.tenant_overrides import limit_override
+
+    override = limit_override(tenant, "max_team_members")
+    if override is not None:
+        return max(1, int(override))
+    subscription = get_tenant_subscription(db, tenant.id)
+    plan = subscription.plan if subscription is not None else None
+    if plan is not None and plan.max_team_members:
+        return max(1, int(plan.max_team_members))
+    return 5
 
 
 def get_plan_by_slug(db: Session, slug: str) -> Optional[Plan]:
@@ -193,11 +325,14 @@ def _keep_legacy_clients_on_current_plan(db: Session, legacy: Plan) -> None:
     """Solo los 3 correos acordados se quedan en el plan de $200.000.
 
     El resto de cuentas que estaban en el plan viejo pasan a Básico, con el
-    cupo de 5.000 y el freno de créditos encendido.
+    cupo de Básico y el freno de créditos encendido.
     """
     basico = db.query(Plan).filter(Plan.slug == "basico").first()
     if basico is None:
         return
+    from app.application.billing.credit_service import plan_reply_limit
+
+    basico_limit = plan_reply_limit(basico)
     rows = (
         db.query(Subscription, User, Tenant)
         .join(Tenant, Tenant.id == Subscription.tenant_id)
@@ -212,14 +347,14 @@ def _keep_legacy_clients_on_current_plan(db: Session, legacy: Plan) -> None:
         subscription.plan_id = basico.id
         tenant.enforce_credits = True
         previous = int(tenant.plan_credits or 0)
-        if previous > 5_000:
-            tenant.plan_credits = 5_000
+        if previous > basico_limit:
+            tenant.plan_credits = basico_limit
             db.add(
                 CreditTransaction(
                     tenant_id=tenant.id,
                     type=CreditTransactionType.MANUAL_ADJUSTMENT.value,
-                    amount=5_000 - previous,
-                    balance_after=5_000 + max(0, int(tenant.topup_credits or 0)),
-                    description="Ajuste de cupo Básico: el saldo de respaldo pasa a 5.000 respuestas",
+                    amount=basico_limit - previous,
+                    balance_after=basico_limit + max(0, int(tenant.topup_credits or 0)),
+                    description="Ajuste de cupo Básico: el saldo de respaldo pasa al cupo de Básico",
                 )
             )

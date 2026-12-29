@@ -7,12 +7,21 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
+from app.application.appointments.google_calendar_service import (
+    CalendarError,
+    calendar_status,
+    disconnect_calendar,
+    set_calendar_meet,
+    start_calendar_connect,
+    sync_appointment_calendar,
+)
 from app.application.appointments.appointment_service import (
     all_staff,
     build_day_view,
     create_appointment,
     delete_appointment,
     get_schedule,
+    list_upcoming_appointments,
     SlotTakenError,
     parse_slot_to_datetimes,
     staff_to_dict,
@@ -29,15 +38,20 @@ from app.application.appointments.staff_service import (
 )
 from app.application.billing.tenant_profile_service import get_or_create_tenant_profile
 from app.application.billing.tenant_service import log_audit
+from app.application.billing.plan_service import GOOGLE_PLAN_MESSAGE, google_calendar_allowed
 from app.application.platform.tenant_overrides import feature_allowed
 from app.domain.entities import Appointment, Tenant
 from app.infrastructure.persistence.database import get_db
 from app.presentation.schemas.appointments import (
+    AppointmentCalendarConnectResponse,
+    AppointmentCalendarResponse,
+    AppointmentCalendarUpdate,
     AppointmentCreateRequest,
     AppointmentDayResponse,
     AppointmentResponse,
     AppointmentScheduleResponse,
     AppointmentScheduleUpdate,
+    AppointmentUpcomingResponse,
     AppointmentUpdateRequest,
     StaffMemberRequest,
     StaffMemberResponse,
@@ -59,6 +73,7 @@ def _to_response(row) -> AppointmentResponse:
         client_name=row.client_name,
         client_phone=row.client_phone,
         notes=row.notes or "",
+        meeting_url=row.meeting_url or "",
     )
 
 
@@ -73,12 +88,16 @@ def _schedule_response(profile, *, booking_allowed: bool = True) -> AppointmentS
         ai_booking_enabled=bool(profile.ai_booking_enabled) and booking_allowed,
         ai_booking_allowed=booking_allowed,
         staff_label=profile.staff_label or "",
-        appointment_reminders=bool(profile.appointment_reminders),
+        appointment_reminders=False,
     )
 
 
 def _booking_allowed(db: Session, tenant_id) -> bool:
     return feature_allowed(db.get(Tenant, tenant_id), "ai_booking")
+
+
+def _google_allowed(db: Session, tenant_id) -> bool:
+    return google_calendar_allowed(db, db.get(Tenant, tenant_id))
 
 
 def _notify_staff(background: BackgroundTasks, db: Session, row: Appointment, kind: str) -> None:
@@ -122,8 +141,9 @@ def put_appointment_schedule(
         profile.ai_booking_enabled = body.ai_booking_enabled
     if body.staff_label is not None:
         profile.staff_label = " ".join(body.staff_label.split()).lower()[:40]
-    if body.appointment_reminders is not None:
-        profile.appointment_reminders = body.appointment_reminders
+    # Los recordatorios de cita no se vuelven a encender: escribirle al cliente solos
+    # puede hacer que bloqueen el número del negocio.
+    profile.appointment_reminders = False
     log_audit(
         db,
         tenant_id=current.tenant_id,
@@ -232,6 +252,61 @@ def remove_staff_member(
     db.commit()
 
 
+# --- Calendario de Google ------------------------------------------------------------------
+
+
+def _calendar_response(profile, *, allowed: bool) -> AppointmentCalendarResponse:
+    payload = calendar_status(profile)
+    payload["allowed"] = allowed
+    return AppointmentCalendarResponse.model_validate(payload)
+
+
+@router.get("/calendar", response_model=AppointmentCalendarResponse)
+def get_appointment_calendar(current: RequireViewer, db: Session = Depends(get_db)):
+    profile = get_or_create_tenant_profile(db, current.tenant_id)
+    db.commit()
+    return _calendar_response(profile, allowed=_google_allowed(db, current.tenant_id))
+
+
+@router.post("/calendar/connect", response_model=AppointmentCalendarConnectResponse)
+def connect_appointment_calendar(current: RequireOwner, db: Session = Depends(get_db)):
+    if not _google_allowed(db, current.tenant_id):
+        raise HTTPException(status_code=403, detail=GOOGLE_PLAN_MESSAGE)
+    get_or_create_tenant_profile(db, current.tenant_id)
+    db.commit()
+    try:
+        url = start_calendar_connect(tenant_id=current.tenant_id, user_id=current.id)
+    except CalendarError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return AppointmentCalendarConnectResponse(url=url)
+
+
+@router.put("/calendar", response_model=AppointmentCalendarResponse)
+def update_appointment_calendar(
+    body: AppointmentCalendarUpdate,
+    current: RequireOwner,
+    db: Session = Depends(get_db),
+):
+    if not _google_allowed(db, current.tenant_id):
+        raise HTTPException(status_code=403, detail=GOOGLE_PLAN_MESSAGE)
+    profile = get_or_create_tenant_profile(db, current.tenant_id)
+    try:
+        set_calendar_meet(db, profile, body.meet)
+    except CalendarError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.commit()
+    db.refresh(profile)
+    return _calendar_response(profile, allowed=True)
+
+
+@router.delete("/calendar", response_model=AppointmentCalendarResponse)
+def disconnect_appointment_calendar(current: RequireOwner, db: Session = Depends(get_db)):
+    profile = get_or_create_tenant_profile(db, current.tenant_id)
+    disconnect_calendar(profile)
+    db.commit()
+    return _calendar_response(profile, allowed=_google_allowed(db, current.tenant_id))
+
+
 # --- Citas --------------------------------------------------------------------------------
 
 
@@ -249,6 +324,16 @@ def get_appointment_day(
     payload = build_day_view(db, tenant_id=current.tenant_id, day=parsed_day, staff_id=staff_id)
     db.commit()
     return AppointmentDayResponse.model_validate(payload)
+
+
+@router.get("/upcoming", response_model=AppointmentUpcomingResponse)
+def get_upcoming_appointments(
+    current: RequireViewer,
+    db: Session = Depends(get_db),
+    staff_id: Optional[uuid.UUID] = Query(default=None),
+):
+    payload = list_upcoming_appointments(db, tenant_id=current.tenant_id, staff_id=staff_id)
+    return AppointmentUpcomingResponse.model_validate(payload)
 
 
 @router.post("", response_model=AppointmentResponse, status_code=201)
@@ -272,6 +357,7 @@ def post_appointment(
             notes=body.notes,
             conversation_id=body.conversation_id,
             staff_id=body.staff_id,
+            meeting_url=body.meeting_url,
         )
     except SlotTakenError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -285,6 +371,9 @@ def post_appointment(
         details={"appointment_id": str(row.id), "client_name": row.client_name},
         ip_address=request.client.host if request.client else None,
     )
+    tenant = db.get(Tenant, current.tenant_id)
+    if tenant is not None:
+        sync_appointment_calendar(db, tenant, row)
     db.commit()
     db.refresh(row)
     _notify_staff(background, db, row, "new")
@@ -325,6 +414,8 @@ def patch_appointment(
         build_staff_notice(db.get(Tenant, current.tenant_id), previous, kind="cancelled") if previous else None
     )
     extra = {"staff_id": body.staff_id} if "staff_id" in body.model_fields_set else {}
+    if "meeting_url" in body.model_fields_set:
+        extra["meeting_url"] = body.meeting_url
     try:
         row = update_appointment(
             db,
@@ -349,6 +440,9 @@ def patch_appointment(
         details={"appointment_id": str(row.id)},
         ip_address=request.client.host if request.client else None,
     )
+    tenant = db.get(Tenant, current.tenant_id)
+    if tenant is not None:
+        sync_appointment_calendar(db, tenant, row)
     db.commit()
     db.refresh(row)
     if row.staff_id != old_staff_id:
@@ -374,6 +468,10 @@ def remove_appointment(
     notice = None
     if row is not None and row.ends_at > datetime.now(timezone.utc):
         notice = build_staff_notice(db.get(Tenant, row.tenant_id), row, kind="cancelled")
+    if row is not None:
+        tenant = db.get(Tenant, current.tenant_id)
+        if tenant is not None:
+            sync_appointment_calendar(db, tenant, row, deleted=True)
     try:
         delete_appointment(db, tenant_id=current.tenant_id, appointment_id=appointment_id)
     except ValueError as exc:

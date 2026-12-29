@@ -60,14 +60,13 @@
           <div class="offer-ribbon">{{ plan.slug === 'pro' ? 'El más elegido' : cycleViewFor(plan).ribbon }}</div>
           <div class="offer-body">
             <h2 class="offer-name">{{ keepsLegacyPrice && plan.slug === 'basico' ? (subscription?.plan?.name || plan.name) : plan.name }}</h2>
-            <p class="offer-desc" *ngIf="chatsPerDay(plan)"><b>{{ chatsPerDay(plan) }} chats al día.</b> Cerca de {{ formatCount(chatsMonth(plan)) }} conversaciones al mes.</p>
-            <p class="offer-desc" *ngIf="!chatsPerDay(plan)">{{ plan.description }}</p>
+            <p class="offer-desc">{{ plan.description }}</p>
             <div>
               <div class="price-old" *ngIf="cycleViewFor(plan).old as oldPrice">{{ formatPlain(oldPrice) }}</div>
               <div class="offer-price">{{ formatPlain(cycleViewFor(plan).charge) }} <small>{{ cycleViewFor(plan).unit }}</small></div>
               <div class="price-cycle">{{ cycleViewFor(plan).text }}</div>
             </div>
-            <p class="offer-fine">Solo Omitel. Incluye {{ formatCount(replyLimit(plan)) }} respuestas de la IA al mes. El estimado de chats supone unas 3 o 4 respuestas por conversación. Meta cobra WhatsApp aparte.</p>
+            <p class="offer-fine">Solo Omitel. Incluye {{ formatCount(replyLimit(plan)) }} respuestas de la IA al mes. Meta cobra WhatsApp aparte.</p>
             <div>
               <button
                 type="button"
@@ -80,10 +79,23 @@
               <p class="btn-sub">✓ Te lo dejamos configurado y funcionando con tu negocio</p>
             </div>
             <ul class="offer-benefits">
-              <li><b>{{ chatsPerDay(plan) }} chats al día.</b> {{ formatCount(replyLimit(plan)) }} respuestas al mes. Si se acaban, la IA se pausa y tu equipo sigue contestando.</li>
-              <li><b>Entiende audios y fotos:</b> una nota de voz o una imagen cuenta como 2 respuestas.</li>
-              <li><b>Tu número se queda contigo:</b> API oficial. El mismo WhatsApp Business, en tu celular y en Omitel.</li>
-              <li><b>Hasta 5 asesores</b> en la misma línea.</li>
+              <li *ngIf="plan.slug === 'pro'"><b>Todo lo de Básico.</b></li>
+              <li *ngIf="plan.slug === 'escala'"><b>Todo lo de Pro.</b></li>
+              <li><b>{{ formatCount(replyLimit(plan)) }} respuestas al mes.</b> Si se acaban, la IA se pausa y tu equipo sigue contestando.</li>
+              <li *ngIf="plan.slug === 'basico'"><b>Entiende audios y fotos:</b> una nota de voz o una imagen cuenta como 2 respuestas.</li>
+              <li *ngIf="plan.slug === 'basico'"><b>Tu número se queda contigo:</b> API oficial. El mismo WhatsApp Business, en tu celular y en Omitel.</li>
+              <li *ngIf="plan.slug === 'basico'"><b>Citas:</b> la IA agenda y tú las ves en la agenda.</li>
+              <li *ngIf="plan.slug !== 'escala' && (plan.features?.['google_calendar'] || (keepsLegacyPrice && plan.slug === 'basico'))"><b>Google:</b> las citas también quedan en tu calendario.</li>
+              <li *ngIf="plan.slug !== 'escala' && (plan.features?.['site_connection'] || (keepsLegacyPrice && plan.slug === 'basico'))"><b>Tu página:</b> la IA ve los cambios y la disponibilidad que publicas ahí.</li>
+              <li *ngIf="plan.slug !== 'escala' && (plan.features?.['quotes'] || (keepsLegacyPrice && plan.slug === 'basico'))"><b>Cotizador:</b> mandas la propuesta en PDF y, cuando confirmas el pago, el recibo.</li>
+              <li><b>Hasta {{ advisorLimit(plan) }} asesores</b> en la misma línea.</li>
+              <li *ngIf="plan.features?.['shopify']" class="shopify-benefit">
+                <a class="shopify-brand" href="https://www.shopify.com" target="_blank" rel="noopener noreferrer">
+                  <img src="/images/shopify-logo.svg" alt="Shopify" width="112" height="32" />
+                </a>
+                <span>La IA ve el precio y el stock de tu tienda.</span>
+              </li>
+              <li *ngIf="plan.features?.['siigo']"><b>Siigo:</b> cuando confirmas el pago, emites la factura electrónica desde el pedido.</li>
             </ul>
           </div>
         </article>
@@ -96,8 +108,8 @@
         <ol class="bill-list">
           <li>
             <span class="bill-kicker">1 · Omitel</span>
-            <b>Desde {{ formatPlain(199000) }}/mes</b>
-            <p>Básico {{ formatPlain(199000) }} cubre unos 45 a 50 chats al día. Pro {{ formatPlain(290000) }}, unos 110 a 120. Escala {{ formatPlain(390000) }}, unos 200 o más. Precio fijo. Sin contrato. Trimestral ahorra 10%. Anual pagas 10 meses.</p>
+            <b>Desde {{ formatPlain(300000) }}/mes</b>
+            <p>Básico {{ formatPlain(300000) }} incluye 20.000 respuestas al mes. Pro {{ formatPlain(369000) }}, 32.000. Escala {{ formatPlain(459000) }}, 45.000. Precio fijo. Sin contrato. Trimestral ahorra 10%. Anual pagas 10 meses.</p>
           </li>
           <li>
             <span class="bill-kicker">2 · Meta, por WhatsApp</span>
@@ -131,7 +143,7 @@
           </li>
         </ol>
 
-        <p class="bill-close">Lo que vas a sentir es la suma de las dos cuentas. Un Básico con 6.000 respuestas de la IA (no 6.000 chats), sin anuncios, deja 5.000 respuestas cobradas por Meta después de las 1.000 gratis: {{ formatPlain(199000) }} de Omitel más {{ formatPlain(metaBillFor(6000)) }} de Meta{{ metaRateGoesUpSoon ? ', y desde enero ' + formatPlain(metaBillFor(6000, true)) : '' }}. Omitel no suma la cuenta de Meta a tu plan. Al llegar al cupo de respuestas, la IA se pausa y tus asesores siguen atendiendo. Si necesitas más respuestas, subes de plan.</p>
+        <p class="bill-close">Lo que vas a sentir es la suma de las dos cuentas. Un Básico con 21.000 respuestas de la IA (no 21.000 chats), sin anuncios, deja 20.000 respuestas cobradas por Meta después de las 1.000 gratis: {{ formatPlain(300000) }} de Omitel más {{ formatPlain(metaBillFor(21000)) }} de Meta{{ metaRateGoesUpSoon ? ', y desde enero ' + formatPlain(metaBillFor(21000, true)) : '' }}. Omitel no suma la cuenta de Meta a tu plan. Al llegar al cupo de respuestas, la IA se pausa y tus asesores siguen atendiendo. Si necesitas más respuestas, subes de plan.</p>
       </article>
     </div>
   </section>

@@ -20,6 +20,9 @@ from app.presentation.api import (
     products,
     quick_shortcuts,
     results,
+    sales_documents,
+    shopify,
+    siigo,
     site_connection,
     subscriptions,
     tenants,
@@ -41,8 +44,11 @@ api_router.include_router(ai_flows.router)
 api_router.include_router(ai_answer_rules.router)
 api_router.include_router(availability.router)
 api_router.include_router(site_connection.router)
+api_router.include_router(shopify.router)
+api_router.include_router(siigo.router)
 api_router.include_router(products.router)
 api_router.include_router(orders.router)
+api_router.include_router(sales_documents.router)
 api_router.include_router(appointments.router)
 api_router.include_router(results.router)
 api_router.include_router(ai.router)

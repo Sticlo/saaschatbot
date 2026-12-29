@@ -33,6 +33,8 @@ class Product(Base):
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Id de la variante en Shopify, si el producto se trajo de esa tienda.
+    external_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

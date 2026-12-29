@@ -258,5 +258,49 @@ def test_owner_connects_site_end_to_end(client: TestClient, monkeypatch, fake_re
     updated = client.put("/api/v1/site-connection/tools", headers=headers, json={"allowed": ["get_reservation", "inventada"]})
     assert [t["name"] for t in updated.json()["tools"] if t["allowed"]] == ["get_reservation"]
 
-    assert client.delete("/api/v1/site-connection", headers=headers).json() == {"connected": False}
-    assert client.get("/api/v1/site-connection", headers=headers).json() == {"connected": False}
+    assert client.delete("/api/v1/site-connection", headers=headers).json()["connected"] is False
+    assert client.get("/api/v1/site-connection", headers=headers).json()["connected"] is False
+
+
+@requires_db
+def test_basico_cannot_connect_the_website(client: TestClient):
+    from datetime import datetime, timedelta, timezone
+
+    from app.application.billing.plan_service import get_plan_by_slug
+    from app.domain.entities import Subscription, User
+    from app.infrastructure.persistence.database import SessionLocal
+
+    tag = uuid.uuid4().hex[:8]
+    email = f"sitio-basico-{tag}@test.com"
+    registered = client.post(
+        "/api/v1/auth/register",
+        json={
+            "business_name": f"Glamping {tag}",
+            "owner_name": "Dueña",
+            "email": email,
+            "password": "password123",
+            "accept_legal": True,
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+    end = datetime.now(timezone.utc) + timedelta(days=20)
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).one()
+        plan = get_plan_by_slug(db, "basico")
+        sub = db.query(Subscription).filter(Subscription.tenant_id == user.tenant_id).one()
+        sub.plan_id = plan.id
+        sub.status = "active"
+        sub.trial_ends_at = None
+        sub.current_period_start = end - timedelta(days=30)
+        sub.current_period_end = end
+        db.commit()
+
+    view = client.get("/api/v1/site-connection", headers=headers).json()
+    assert view["allowed"] is False
+    assert view["plan_message"] == "Conectar tu página va en el plan Pro."
+    blocked = client.post("/api/v1/site-connection/start", headers=headers, json={"url": "https://glamping.example.com/mcp"})
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "Conectar tu página va en el plan Pro."
+    summary = client.get("/api/v1/subscriptions/me", headers=headers).json()
+    assert summary["site_connection_allowed"] is False

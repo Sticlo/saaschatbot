@@ -41,6 +41,10 @@ class Appointment(Base):
     client_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     client_phone: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Meet, Zoom o la sala de la llamada. Vacío si la cita es presencial.
+    meeting_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    # Evento en el Google Calendar del negocio. El id es el de la cita, sin guiones.
+    google_event_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     # "ai" = la agendó la IA en el chat; "panel" = alguien del equipo.
     source: Mapped[str] = mapped_column(String(10), nullable=False, default="panel", server_default="panel")
     reminder_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

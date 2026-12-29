@@ -149,7 +149,7 @@ export class PricingComponent implements OnInit, OnDestroy {
   ads = true;
 
   get cycleView(): CycleView {
-    const monthly = this.subscription?.plan?.price_cop || 199_000;
+    const monthly = this.subscription?.plan?.price_cop || 300_000;
     return this.cyclesFor(monthly)[this.cycle];
   }
 
@@ -168,17 +168,11 @@ export class PricingComponent implements OnInit, OnDestroy {
     return typeof raw === 'number' ? raw : 0;
   }
 
-  chatsPerDay(plan: Plan): string {
+  advisorLimit(plan: Plan): number {
     if (this.keepsLegacyPrice && plan.slug === 'basico') {
-      return '';
+      return this.subscription?.plan?.max_team_members || 5;
     }
-    const raw = plan.features?.['chats_per_day_label'];
-    return typeof raw === 'string' && raw.trim() ? raw : '';
-  }
-
-  chatsMonth(plan: Plan): number {
-    const raw = plan.features?.['estimated_chats_month'];
-    return typeof raw === 'number' ? raw : 0;
+    return plan.max_team_members || 0;
   }
 
   get keepsLegacyPrice(): boolean {
@@ -797,7 +791,6 @@ export class PricingComponent implements OnInit, OnDestroy {
     const base = {
       trial_bait_limit: 10,
       daily_bait_limit: 100,
-      max_team_members: 5,
       is_active: true,
       is_public: true,
       price_usd_cents: null,
@@ -808,9 +801,10 @@ export class PricingComponent implements OnInit, OnDestroy {
         id: 'basico',
         slug: 'basico',
         name: 'Básico',
-        description: 'Unos 45 a 50 chats al día.',
-        price_cop: 199_000,
-        features: { ai_monthly_replies: 5_000, estimated_chats_month: 1_400, chats_per_day_label: '45 a 50', official_whatsapp_api: true },
+        description: 'La IA atiende tu WhatsApp, agenda citas y te avisa cuando alguien quiere comprar.',
+        price_cop: 300_000,
+        max_team_members: 2,
+        features: { ai_monthly_replies: 20_000, official_whatsapp_api: true, google_calendar: false, shopify: false, site_connection: false, quotes: false },
         sort_order: 0,
       },
       {
@@ -818,9 +812,10 @@ export class PricingComponent implements OnInit, OnDestroy {
         id: 'pro',
         slug: 'pro',
         name: 'Pro',
-        description: 'Unos 110 a 120 chats al día.',
-        price_cop: 290_000,
-        features: { ai_monthly_replies: 12_000, estimated_chats_month: 3_400, chats_per_day_label: '110 a 120', official_whatsapp_api: true },
+        description: 'Todo lo de Básico, más Google Calendar, tu página, el cotizador y los recibos.',
+        price_cop: 369_000,
+        max_team_members: 5,
+        features: { ai_monthly_replies: 32_000, official_whatsapp_api: true, google_calendar: true, shopify: false, site_connection: true, quotes: true },
         sort_order: 1,
       },
       {
@@ -828,9 +823,10 @@ export class PricingComponent implements OnInit, OnDestroy {
         id: 'escala',
         slug: 'escala',
         name: 'Escala',
-        description: 'Unos 200 chats al día o más.',
-        price_cop: 390_000,
-        features: { ai_monthly_replies: 22_000, estimated_chats_month: 6_200, chats_per_day_label: '200 o más', official_whatsapp_api: true },
+        description: 'Todo lo de Pro, más conectar Shopify y Siigo, y más cupo para el equipo.',
+        price_cop: 459_000,
+        max_team_members: 10,
+        features: { ai_monthly_replies: 45_000, official_whatsapp_api: true, google_calendar: true, shopify: true, siigo: true, site_connection: true, quotes: true },
         sort_order: 2,
       },
     ];

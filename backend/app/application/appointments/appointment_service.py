@@ -15,6 +15,22 @@ from app.domain.entities import Appointment, StaffMember, TenantProfile
 BOGOTA = ZoneInfo("America/Bogota")
 _TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 DEFAULT_STAFF_LABEL = "profesional"
+MEETING_URL_MAX = 500
+
+
+def clean_meeting_url(raw: Optional[str]) -> Optional[str]:
+    """Enlace http(s) de la llamada. Vacío = sin enlace. Cualquier otra cosa se rechaza."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    if len(value) > MEETING_URL_MAX:
+        raise ValueError("El enlace de la llamada es demasiado largo")
+    if any(ch.isspace() for ch in value):
+        raise ValueError("El enlace de la llamada no puede tener espacios")
+    lowered = value.lower()
+    if not (lowered.startswith("https://") or lowered.startswith("http://")):
+        raise ValueError("El enlace de la llamada debe empezar por https://")
+    return value
 
 
 @dataclass
@@ -166,6 +182,7 @@ def staff_to_dict(staff: StaffMember) -> dict[str, Any]:
         "work_days": sorted(int(d) for d in (staff.work_days or [])),
         "start_time": staff.start_time or "",
         "end_time": staff.end_time or "",
+        "meeting_url": staff.meeting_url or "",
     }
 
 
@@ -173,6 +190,8 @@ def staff_to_dict(staff: StaffMember) -> dict[str, Any]:
 
 
 def _appointment_to_dict(row: Appointment) -> dict[str, Any]:
+    local_start = row.starts_at.astimezone(BOGOTA)
+    local_end = row.ends_at.astimezone(BOGOTA)
     return {
         "id": str(row.id),
         "conversation_id": str(row.conversation_id) if row.conversation_id else None,
@@ -180,9 +199,13 @@ def _appointment_to_dict(row: Appointment) -> dict[str, Any]:
         "staff_name": row.staff.name if row.staff else "",
         "starts_at": row.starts_at.isoformat(),
         "ends_at": row.ends_at.isoformat(),
+        "date": local_start.date().isoformat(),
+        "start": _format_hhmm(local_start.time()),
+        "end": _format_hhmm(local_end.time()),
         "client_name": row.client_name or "",
         "client_phone": row.client_phone,
         "notes": row.notes or "",
+        "meeting_url": row.meeting_url or "",
     }
 
 
@@ -221,26 +244,37 @@ def build_day_view(
     day: date,
     staff_id: Optional[uuid.UUID] = None,
 ) -> dict[str, Any]:
+    """Sin staff_id y con equipo, muestra las citas de todos. Con staff_id, la agenda de esa persona."""
     profile = get_or_create_tenant_profile(db, tenant_id)
     schedule = get_schedule(profile)
     rows = _day_appointments(db, tenant_id, day)
     team = all_staff(db, tenant_id)
-    selected = next((s for s in team if s.id == staff_id), None) or next(
-        (s for s in team if s.is_active), team[0] if team else None
-    )
+    selected = next((s for s in team if s.id == staff_id), None) if staff_id is not None else None
+    everyone = bool(team) and selected is None
 
     slots: list[dict[str, Any]] = []
     off_day = False
-    if selected is None:
+    if everyone:
+        visible = rows
+        active = [s for s in team if s.is_active]
+        for slot_start, slot_end in _slot_ranges(day, schedule):
+            free = _ordered_free_staff(active, rows, schedule, slot_start, slot_end)
+            if not free:
+                continue
+            entry = _slot_dict(slot_start, slot_end, None)
+            entry["free_count"] = len(free)
+            slots.append(entry)
+    elif selected is None:
+        visible = rows
         for slot_start, slot_end in _slot_ranges(day, schedule):
             match = next((r for r in rows if _overlaps(slot_start, slot_end, r.starts_at, r.ends_at)), None)
             slots.append(_slot_dict(slot_start, slot_end, match))
     else:
-        own = [r for r in rows if r.staff_id == selected.id]
+        visible = [r for r in rows if r.staff_id == selected.id]
         window = staff_window(selected, schedule, day)
         off_day = window is None
         for slot_start, slot_end in _slot_ranges(day, schedule):
-            match = next((r for r in own if _overlaps(slot_start, slot_end, r.starts_at, r.ends_at)), None)
+            match = next((r for r in visible if _overlaps(slot_start, slot_end, r.starts_at, r.ends_at)), None)
             local = slot_start.astimezone(BOGOTA).time()
             local_end = slot_end.astimezone(BOGOTA).time()
             works = bool(window and window[0] <= local and local_end <= window[1])
@@ -261,7 +295,37 @@ def build_day_view(
         "staff": [staff_to_dict(s) for s in team],
         "staff_id": str(selected.id) if selected else None,
         "off_day": off_day,
+        "appointments": [_appointment_to_dict(r) for r in visible],
         "slots": slots,
+    }
+
+
+def list_upcoming_appointments(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    staff_id: Optional[uuid.UUID] = None,
+    days: int = 30,
+    limit: int = 80,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Citas que todavía no terminan, de hoy en adelante. Sin staff_id, las de todo el equipo."""
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    horizon = current + timedelta(days=max(1, min(days, 90)))
+    team = all_staff(db, tenant_id)
+    selected = next((s for s in team if s.id == staff_id), None) if staff_id is not None else None
+    query = db.query(Appointment).filter(
+        Appointment.tenant_id == tenant_id,
+        Appointment.ends_at > current,
+        Appointment.starts_at < horizon,
+    )
+    if selected is not None:
+        query = query.filter(Appointment.staff_id == selected.id)
+    rows = query.order_by(Appointment.starts_at.asc()).limit(max(1, min(limit, 200))).all()
+    return {
+        "staff": [staff_to_dict(s) for s in team],
+        "staff_id": str(selected.id) if selected else None,
+        "appointments": [_appointment_to_dict(r) for r in rows],
     }
 
 
@@ -449,6 +513,7 @@ def create_appointment(
     conversation_id: Optional[uuid.UUID] = None,
     staff_id: Optional[uuid.UUID] = None,
     source: str = "panel",
+    meeting_url: Optional[str] = None,
 ) -> Appointment:
     """Con equipo y sin staff_id, la cita va a quien esté libre (el de menos citas ese día)."""
     if ends_at <= starts_at:
@@ -456,9 +521,13 @@ def create_appointment(
     if not client_name.strip():
         raise ValueError("Indica el nombre del cliente")
 
+    link = clean_meeting_url(meeting_url)
     assigned = _reserve_staff(
         db, tenant_id=tenant_id, starts_at=starts_at, ends_at=ends_at, staff_id=staff_id
     )
+    if link is None and assigned is not None:
+        host = db.get(StaffMember, assigned)
+        link = (host.meeting_url or None) if host is not None else None
     row = Appointment(
         tenant_id=tenant_id,
         conversation_id=conversation_id,
@@ -468,6 +537,7 @@ def create_appointment(
         client_name=client_name.strip()[:255],
         client_phone=(client_phone or "").strip()[:64] or None,
         notes=(notes or "").strip() or None,
+        meeting_url=link,
         source=source,
     )
     db.add(row)
@@ -490,6 +560,7 @@ def update_appointment(
     starts_at: Optional[datetime] = None,
     ends_at: Optional[datetime] = None,
     staff_id: Any = _UNCHANGED,
+    meeting_url: Any = _UNCHANGED,
 ) -> Appointment:
     row = (
         db.query(Appointment)
@@ -504,6 +575,7 @@ def update_appointment(
     if new_end <= new_start:
         raise ValueError("La hora de fin debe ser después del inicio")
 
+    previous_staff_id = row.staff_id
     new_staff = row.staff_id if staff_id is _UNCHANGED else staff_id
     if all_staff(db, tenant_id):
         if new_staff is None:
@@ -528,6 +600,14 @@ def update_appointment(
         row.client_phone = client_phone.strip()[:64] or None
     if notes is not None:
         row.notes = notes.strip() or None
+    if meeting_url is not _UNCHANGED:
+        row.meeting_url = clean_meeting_url(meeting_url)
+    elif new_staff != previous_staff_id:
+        previous = db.get(StaffMember, previous_staff_id) if previous_staff_id else None
+        incoming = db.get(StaffMember, new_staff) if new_staff else None
+        previous_default = (previous.meeting_url or None) if previous is not None else None
+        if (row.meeting_url or None) == previous_default:
+            row.meeting_url = (incoming.meeting_url or None) if incoming is not None else None
     if new_start != row.starts_at:
         row.reminder_sent_at = None
     row.starts_at = new_start

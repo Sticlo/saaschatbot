@@ -154,6 +154,7 @@ class InterestAlertSettings(BaseModel):
 class InterestAlertResponse(InterestAlertSettings):
     pending_count: int = 0
     warning: Optional[str] = None
+    max_recipients: int = 5
 
 
 class FollowupSettings(BaseModel):

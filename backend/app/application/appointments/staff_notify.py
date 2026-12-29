@@ -47,6 +47,8 @@ def build_staff_notice(
     ]
     if row.notes and kind != "cancelled":
         lines.append(f"Notas: {row.notes[:300]}")
+    if row.meeting_url and kind != "cancelled":
+        lines.append(f"Enlace: {row.meeting_url}")
     return StaffNotice(
         instance_name=session.instance_name, phone=staff.phone, text="\n".join(lines), tenant_id=tenant.id
     )

@@ -211,6 +211,8 @@ def test_the_ai_negotiates_once_and_never_begs():
     from app.application.ai.ai_conversation_service import SALES_PLAYBOOK
 
     assert "no bajes el precio por tu cuenta" in SALES_PLAYBOOK
+    assert "voy a revisar" in SALES_PLAYBOOK
+    assert "aquí te esperamos" in SALES_PLAYBOOK
     assert "Un solo intento fuerte por objeción" in SALES_PLAYBOOK
     assert "es no" in SALES_PLAYBOOK
     assert "ÚNICO intento" in ai_service.WIN_BACK_BLOCK
