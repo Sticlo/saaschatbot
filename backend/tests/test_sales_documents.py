@@ -239,6 +239,18 @@ def test_quote_brand_logo_and_ai_draft(client: TestClient):
     assert removed.json()["logo"] == ""
 
 
+def test_chat_ai_does_not_send_quote_pdfs():
+    from app.application.ai.ai_conversation_service import SALES_PLAYBOOK, _commerce_tools
+    from app.application.sales.quote_tools import run_quote_tool
+
+    names = [((tool.get("function") or {}).get("name")) for tool in _commerce_tools(None)]
+    assert "crear_cotizacion" not in names
+    assert "No envíes cotizaciones en PDF" in SALES_PLAYBOOK
+    refused = run_quote_tool(uuid.uuid4(), "crear_cotizacion", {"client_name": "Laura", "items": []})
+    assert "cotizador" in refused
+    assert "enviada" not in refused
+
+
 def test_basico_cannot_ask_the_ai_for_a_quote(client: TestClient):
     account = _register(client)
     _pay(account["email"], "basico")

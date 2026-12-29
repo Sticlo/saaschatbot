@@ -78,7 +78,7 @@ def test_prompt_closes_only_with_payment_methods():
     assert "cierra tú la venta" in custom and "NO cierres" not in custom
 
 
-@patch("app.application.ai.ai_conversation_service.chat_completion_tools")
+@patch("app.application.ai.ai_conversation_service.chat_completion")
 def test_payment_methods_reach_the_model(mock_chat):
     from app.application.ai.ai_conversation_service import generate_qualify_reply
 

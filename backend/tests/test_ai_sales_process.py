@@ -167,7 +167,7 @@ def test_the_close_uses_each_business_own_advantage():
     ) == ""
 
 
-@patch("app.application.ai.ai_conversation_service.chat_completion_tools")
+@patch("app.application.ai.ai_conversation_service.chat_completion")
 def test_the_current_step_reaches_the_model(mock_chat):
     mock_chat.return_value = json.dumps({"message": "¿Para qué fecha sería?", "stage": "conversando"})
     tenant = SimpleNamespace(business_name="Hotel Cannes")

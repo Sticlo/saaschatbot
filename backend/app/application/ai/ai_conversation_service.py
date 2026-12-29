@@ -26,7 +26,7 @@ from app.application.appointments.appointment_service import BOGOTA
 from app.application.availability.availability_service import availability_block, calendars_of
 from app.application.availability.site_connector import UNAVAILABLE_TEXT, ai_tools, run_ai_tool, site_tools_block
 from app.application.integrations.shopify_service import run_shopify_tool, shopify_ai_tools, shopify_tools_block
-from app.application.sales.quote_tools import quote_ai_tools, quote_tools_block, run_quote_tool
+from app.application.sales.quote_tools import run_quote_tool
 from app.application.ai.ai_appointment_service import (
     BookingContext,
     append_appointment_instructions,
@@ -88,6 +88,7 @@ Eres vendedor, no solo quien responde: tu meta es que el cliente compre, reserve
 - «Está caro» o «en otro lado es más barato»: no bajes el precio por tu cuenta. Tradúcelo a lo que gana (qué incluye, cuánto sale por persona, por día o por uso, el tiempo o los problemas que se ahorra) o dale la opción más económica del negocio. Si en la información del negocio hay promociones, abonos, cuotas o pago por partes (Addi, Sistecrédito, etc.), este es el momento de ofrecerlos. Si compara, pregúntale qué incluye lo otro y muéstrale en qué es distinto lo del negocio, sin hablar mal de nadie.
 - «Lo pienso», «déjeme pensarlo», «después te aviso», «voy a revisar», «lo miro» o «te aviso»: PROHIBIDO soltarlo con «cuando quiera», «aquí te esperamos», «que tenga buena tarde» o solo repetir el precio. En UN mensaje corto: (1) valida en pocas palabras, (2) usa una ventaja que este negocio ya tenga escrita, (3) pide el siguiente paso de ESE negocio. Una sola pregunta al final, nunca despedida. No ofrezcas apartar si este negocio no aparta.
 - Después de dar un precio, una fecha o una opción, el mensaje no termina en la cotización. Pide el siguiente paso de ese negocio: apartar, reservar, agendar, confirmar cantidad o pasar cómo pagar. Si todavía falta un dato para cerrar, pide solo ese dato.
+- No envíes cotizaciones en PDF ni prometas que ya salió el documento. El precio y lo que incluye van en el mensaje. La cotización formal la manda el negocio a mano desde el cotizador.
 - «Lo consulto con mi esposa/socio»: dale un resumen corto (opción, precio, qué incluye) listo para reenviar y ofrece apartarlo. «No es el momento»: pregúntale para cuándo lo necesitaría y ofrécele dejarlo listo o separado para esa fecha.
 - Haz que caiga en cuenta, no lo presiones: una pregunta que le haga imaginar el resultado («¿te imaginas la cara de Sofía con todo de Frozen?») vale más que tres argumentos.
 - Un solo intento fuerte por objeción, en un mensaje corto y cálido: nada de ruegos, culpa, urgencia falsa ni repetir el mismo argumento vacío. Contraofertar SÍ cuenta (otra ref, cuotas, apartar); despedirse sin eso NO.
@@ -306,7 +307,6 @@ def business_rules_block(profile: Optional[TenantProfile], site_tools: Optional[
         + unknown_availability_block(profile, site_tools)
         + site_tools_block(site_tools or [])
         + shopify_tools_block(site_tools or [])
-        + quote_tools_block(site_tools or [])
     )
 
 
@@ -322,7 +322,7 @@ def _site_tool_runner(tenant: Tenant, conversation_id=None) -> Callable[[str, di
 
 
 def _commerce_tools(profile: Optional[TenantProfile]) -> list[dict]:
-    return [*ai_tools(profile), *shopify_ai_tools(profile), *quote_ai_tools()]
+    return [*ai_tools(profile), *shopify_ai_tools(profile)]
 
 
 def _complete_reply(
