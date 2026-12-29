@@ -232,7 +232,12 @@ def update_interest_alert(
 def get_followup(current: RequireViewer, db: Session = Depends(get_db)):
     profile = get_or_create_tenant_profile(db, current.tenant_id)
     db.commit()
-    return FollowupSettings(followup_hours=profile.followup_hours)
+    from app.application.ai.ai_followup_service import FOLLOWUP_MAX_HOURS
+
+    hours = profile.followup_hours
+    if hours > FOLLOWUP_MAX_HOURS:
+        hours = FOLLOWUP_MAX_HOURS
+    return FollowupSettings(followup_hours=hours)
 
 
 @router.put("/me/followup", response_model=FollowupSettings)

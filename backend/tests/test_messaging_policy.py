@@ -172,6 +172,7 @@ def test_reply_only_mode_sends_nothing_on_its_own(monkeypatch):
     from app.infrastructure.persistence.database import SessionLocal
 
     monkeypatch.setattr(settings, "whatsapp_proactive_messages", False)
+    monkeypatch.setattr(settings, "whatsapp_followup_messages", False)
     assert ai_followup_service.sweep_once(NOW, gap=None) == 0
     assert appointment_reminder_service.sweep_once(NOW, gap=None) == 0
     with pytest.raises(MessagingPolicyError):

@@ -35,7 +35,9 @@ from app.application.ai.ai_appointment_service import (
     slot_taken_message,
     stall_correction,
     stalls_on_agenda,
+    try_cancel_booking,
     try_create_booking,
+    try_move_booking,
 )
 from app.application.ai.ai_auto_enable_service import (
     is_whatsapp_business_greeting,
@@ -1796,7 +1798,48 @@ def _deliver_reply(
     appointment = None
     repeated = None
     inferred = None
-    if booking is not None and reply.book_slot is None:
+    changed_existing = False
+    if booking is not None and reply.cancel_slot:
+        cancelled = try_cancel_booking(db, tenant=tenant, conversation=conversation)
+        if cancelled is None:
+            reply = replace(
+                reply,
+                message="¿Cuál cita quieres cancelar? Dime el día y la hora.",
+                cancel_slot=False,
+                book_slot=None,
+                move_slot=None,
+            )
+        else:
+            reply = replace(reply, cancel_slot=False, book_slot=None, move_slot=None)
+            changed_existing = True
+            log.info("IA canceló cita conv=%s", conversation.id)
+    elif booking is not None and reply.move_slot is not None:
+        moved = try_move_booking(db, tenant=tenant, conversation=conversation, slot=reply.move_slot)
+        if moved is None:
+            slot = reply.move_slot
+            fresh = collect_upcoming_free_slots(
+                db,
+                tenant_id=tenant.id,
+                days=BOOKING_DAYS_AHEAD,
+                limit=None,
+                extra_days={date.fromisoformat(slot.date)},
+            )
+            options = nearest_slots(fresh, day=slot.date, start=slot.start)
+            reply = replace(reply, message=slot_taken_message(options), shortcut_id=None, move_slot=None, book_slot=None)
+        else:
+            from app.application.appointments.google_calendar_service import sync_appointment_calendar
+
+            sync_appointment_calendar(db, tenant, moved)
+            reply = replace(reply, move_slot=None, book_slot=None)
+            changed_existing = True
+            log.info("IA movió cita conv=%s appointment=%s", conversation.id, moved.id)
+    if (
+        not changed_existing
+        and booking is not None
+        and reply.book_slot is None
+        and not reply.cancel_slot
+        and reply.move_slot is None
+    ):
         inferred = infer_claimed_booking(
             reply.message, booking.free_slots, today=datetime.now(BOGOTA).date()
         )
@@ -1991,6 +2034,14 @@ def _save_order(db: Session, tenant: Tenant, conversation: Conversation, order: 
         log.exception("No se pudo guardar el pedido conv=%s", conversation.id)
         return
     if saved is not None:
+        try:
+            from app.application.integrations.google_sheets_service import sync_order_sheet
+
+            sync_order_sheet(db, tenant, saved)
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception("No se pudo dejar el pedido en Google Sheets conv=%s", conversation.id)
         publish_panel_event(tenant.id, {"type": "orders.updated"})
 
 

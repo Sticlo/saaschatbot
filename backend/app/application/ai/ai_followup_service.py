@@ -42,7 +42,9 @@ from app.infrastructure.persistence.database import SessionLocal
 
 log = logging.getLogger(__name__)
 
-FOLLOWUP_HOURS_CHOICES = (0, 1, 2, 4, 8, 12, 24)
+FOLLOWUP_HOURS_CHOICES = (0, 1, 2, 4, 8, 12)
+# 24 h ya cierra la ventana de WhatsApp: un valor viejo se trata como 12.
+FOLLOWUP_MAX_HOURS = 12
 SWEEP_INTERVAL_SECONDS = 5 * 60
 # Un silencio más viejo que esto ya no se retoma: revivir chats olvidados es spam.
 FOLLOWUP_WINDOW = timedelta(hours=20)
@@ -105,7 +107,7 @@ def due_followups(db: Session, tenant: Tenant, now: datetime) -> list[Conversati
     from app.application.ai.ai_service import _awaiting_human_since, should_ai_respond
     from app.application.conversations.interest_alert_service import is_alert_phone
 
-    hours = tenant.profile.followup_hours
+    hours = min(tenant.profile.followup_hours, FOLLOWUP_MAX_HOURS)
     latest = now - timedelta(hours=hours)
     query = db.query(Conversation).filter(
         Conversation.tenant_id == tenant.id,
@@ -310,7 +312,7 @@ def _tenants_with_followup(db: Session) -> list[Tenant]:
 
 
 def sweep_once(now: Optional[datetime] = None, *, gap=SEND_GAP_SECONDS) -> int:
-    if not settings.whatsapp_proactive_messages:
+    if not settings.whatsapp_followup_messages:
         return 0
     now = now or datetime.now(timezone.utc)
     sent = 0

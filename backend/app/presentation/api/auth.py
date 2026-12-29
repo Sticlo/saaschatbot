@@ -382,6 +382,8 @@ def google_oauth_callback(
 ):
     if state and state.startswith("gcal_"):
         return _finish_calendar_oauth(db, code=code, state=state, error=error)
+    if state and state.startswith("gsheet_"):
+        return _finish_sheets_oauth(db, code=code, state=state, error=error)
     if error:
         return _oauth_error_redirect("Cancelaste el inicio con Google")
     attribution = pop_oauth_attribution(state or "")
@@ -447,6 +449,41 @@ def _finish_calendar_oauth(
         log.exception("Google Calendar connect failed")
         return RedirectResponse(f"{panel}?calendar=error&msg={quote('No pudimos conectar el calendario')}")
     return RedirectResponse(f"{panel}?calendar=ok")
+
+
+def _finish_sheets_oauth(
+    db: Session,
+    *,
+    code: Optional[str],
+    state: str,
+    error: Optional[str],
+) -> RedirectResponse:
+    from urllib.parse import quote
+    from uuid import UUID
+
+    from app.application.integrations.google_sheets_service import (
+        SheetsError,
+        finish_sheets_connect,
+        pop_sheets_state,
+    )
+
+    panel = settings.panel_base_url().rstrip("/") + "/panel"
+    pending = pop_sheets_state(state)
+    if error or not code or pending is None:
+        message = "Cancelaste la conexión de la hoja" if error else "El enlace de la hoja venció. Vuelve a conectarla."
+        return RedirectResponse(f"{panel}?sheets=error&msg={quote(message)}")
+    tenant_id, _user_id = pending
+    try:
+        finish_sheets_connect(db, tenant_id=UUID(tenant_id), code=code)
+        db.commit()
+    except (SheetsError, ValueError) as exc:
+        db.rollback()
+        return RedirectResponse(f"{panel}?sheets=error&msg={quote(str(exc))}")
+    except Exception:
+        db.rollback()
+        log.exception("Google Sheets connect failed")
+        return RedirectResponse(f"{panel}?sheets=error&msg={quote('No pudimos conectar la hoja de Google')}")
+    return RedirectResponse(f"{panel}?sheets=ok")
 
 
 @router.get("/github/start")

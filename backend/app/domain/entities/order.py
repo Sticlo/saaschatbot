@@ -34,6 +34,13 @@ class Order(Base):
     payment: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     # El cliente mandó comprobante. Sin verificar: puede ser falso.
     payment_proof: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Datos para facturar. La persona los revisa y emite en Siigo o en el programa que use.
+    invoice_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    invoice_id_type: Mapped[str] = mapped_column(String(4), nullable=False, default="")
+    invoice_number: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    invoice_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    invoice_email: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    invoice_done: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # pending = esperando pago · ready = listo para despachar · dispatched · cancelled
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     tracking: Mapped[str] = mapped_column(String(120), nullable=False, default="")

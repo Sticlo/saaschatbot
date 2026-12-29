@@ -38,3 +38,4 @@ def test_anti_ban_defaults_are_conservative():
     assert fields["ai_max_products_per_photo_reply"].default <= 2
     assert fields["ai_max_photos_per_product_send"].default <= 1
     assert fields["whatsapp_proactive_messages"].default is False
+    assert fields["whatsapp_followup_messages"].default is False

@@ -131,6 +131,7 @@ Agenda de citas: tú puedes agendar, mirando estos horarios libres:
 - Agenda solo cuando el cliente elija un horario concreto de la lista: pon book_slot
   {{"date":"YYYY-MM-DD","start":"HH:MM","notes":"para qué es y su nombre si lo dio"}}
   y en message dile que quedó agendada (día y hora). No le pidas que la confirme: ya quedó en la agenda.
+- move_slot y cancel_slot solo cuando ya tiene cita y pide cambiarla o cancelarla. Si no, van en null y false.
 - Si pide un día u hora cubierto por la lista que no aparece, ese ya no está disponible: ofrece los más cercanos.
 - Si solo informas opciones o el cliente no ha elegido, book_slot debe ser null.
 - Que el cliente mencione una fecha u hora no significa que quiera reservarla («el sábado me pagan»,
@@ -206,8 +207,9 @@ def append_appointment_instructions(
         f"- Este cliente ya tiene cita: {existing_appointment}. Ya están agendadas: no las repitas en book_slot. "
         "Esa hora ya no aparece libre para quien lo atiende. "
         "Si pide otra cita (para él o para otra persona, como su esposa o su hijo), agéndala como una cita nueva "
-        "con book_slot y en notes pon para quién es. Si quiere cambiar o cancelar la suya, dile que le pasas el "
-        "cambio al equipo (stage cierre).\n"
+        "con book_slot y en notes pon para quién es. Si quiere cambiar la suya a un horario de la lista, pon "
+        "move_slot con ese horario y dile el día y la hora nuevos. Si quiere cancelarla, pon cancel_slot true "
+        "y dile que el cupo quedó libre. Si tiene más de una cita y no dice cuál, pregúntale cuál.\n"
         if existing_appointment
         else ""
     )
@@ -687,6 +689,62 @@ def booking_confirmation_message(
         f"¡Listo, {name}! ✅ Te agendé para {label}. "
         f"Te esperamos en {biz}. Si necesitas cambiar, avísanos por aquí."
     )
+
+
+def _conversation_appointments(db: Session, tenant_id, conversation_id) -> list:
+    from app.application.appointments.appointment_service import upcoming_appointments_for_conversation
+
+    return upcoming_appointments_for_conversation(db, tenant_id=tenant_id, conversation_id=conversation_id)
+
+
+def try_move_booking(
+    db: Session,
+    *,
+    tenant: Tenant,
+    conversation: Conversation,
+    slot: BookSlotRequest,
+) -> Optional[Appointment]:
+    """Mueve la única cita próxima de este chat a un horario que sigue libre."""
+    from app.application.appointments.appointment_service import (
+        SlotTakenError,
+        parse_slot_to_datetimes,
+        update_appointment,
+    )
+
+    rows = _conversation_appointments(db, tenant.id, conversation.id)
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    try:
+        day = date.fromisoformat(slot.date)
+        starts_at, ends_at = parse_slot_to_datetimes(day, slot.start, slot.end)
+        preferred = requested_staff(db, tenant.id, slot.staff)
+        staff_id = preferred.id if preferred is not None else row.staff_id
+        return update_appointment(
+            db,
+            tenant_id=tenant.id,
+            appointment_id=row.id,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            staff_id=staff_id,
+        )
+    except (SlotTakenError, ValueError, TypeError) as exc:
+        log.info("IA no pudo mover la cita tenant=%s: %s", tenant.id, exc)
+        return None
+
+
+def try_cancel_booking(db: Session, *, tenant: Tenant, conversation: Conversation) -> Optional[Appointment]:
+    """Suelta el cupo de la única cita próxima de este chat. Devuelve la cita antes de borrarla."""
+    from app.application.appointments.appointment_service import delete_appointment
+    from app.application.appointments.google_calendar_service import sync_appointment_calendar
+
+    rows = _conversation_appointments(db, tenant.id, conversation.id)
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    sync_appointment_calendar(db, tenant, row, deleted=True)
+    delete_appointment(db, tenant_id=tenant.id, appointment_id=row.id)
+    return row
 
 
 def try_create_booking(

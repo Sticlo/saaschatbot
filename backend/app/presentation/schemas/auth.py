@@ -158,7 +158,7 @@ class InterestAlertResponse(InterestAlertSettings):
 
 
 class FollowupSettings(BaseModel):
-    followup_hours: int = Field(ge=0, le=24)
+    followup_hours: int = Field(ge=0, le=12)
 
 
 class InviteUserRequest(BaseModel):

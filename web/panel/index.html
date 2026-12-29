@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/panel/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/panel/apple-touch-icon.png">
   <script src="/static/panel/theme.js?v=1"></script>
-  <link rel="stylesheet" href="/static/panel/styles.css?v=173" />
+  <link rel="stylesheet" href="/static/panel/styles.css?v=177" />
 </head>
 <body>
   <div id="app">
@@ -642,7 +642,7 @@
               <section class="ai-pane" data-ai-pane="cambio" data-ai-group="probar">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Pídele un cambio</h3><p>Dime el cambio, o lo que te está pasando. Te muestro qué queda antes de guardarlo.</p></div>
+                  <div><h3>Pídele un cambio</h3><p>Cuéntame el problema o sube el pantallazo. Solo cambio los datos de tu negocio, y te muestro qué queda antes de guardarlo.</p></div>
                 </header>
                 <div class="owner-coach">
                   <div class="try-ai-suggestions">
@@ -650,6 +650,7 @@
                     <button type="button" class="try-ai-chip" data-coach-chip="No ofrezcas domicilio. Solo se recoge en el local.">No digas esto</button>
                     <button type="button" class="try-ai-chip" data-coach-chip="El precio de lo que más vendo es ">Cambia un precio</button>
                     <button type="button" class="try-ai-chip" data-coach-chip="Hasta el ">Solo estos días</button>
+                    <button type="button" class="try-ai-chip" data-coach-shot>Tengo un pantallazo</button>
                   </div>
                   <p id="owner-coach-heard" class="owner-coach-heard hidden"></p>
                   <p id="owner-coach-reply" class="owner-coach-reply hidden"></p>
@@ -659,14 +660,15 @@
                   <ul id="owner-coach-changes" class="owner-coach-changes hidden"></ul>
                   <label class="ai-field" id="owner-coach-field">
                     <span class="sr-only">El cambio o lo que te pasa</span>
-                    <textarea id="owner-coach-input" rows="3" maxlength="2000" placeholder="Ejemplo: la IA les ofrece domicilio y aquí solo se recoge."></textarea>
+                    <textarea id="owner-coach-input" rows="3" maxlength="2000" placeholder="Ejemplo: la IA les ofrece domicilio y aquí solo se recoge. También puedes pegar el pantallazo."></textarea>
                   </label>
                   <div class="owner-coach-actions" id="owner-coach-compose">
-                    <button type="button" class="btn ghost" id="owner-coach-file-btn">Subir archivo</button>
+                    <button type="button" class="btn ghost" id="owner-coach-file-btn">Subir pantallazo</button>
                     <button type="button" class="btn primary" id="owner-coach-send">Revisar</button>
                   </div>
-                  <input type="file" id="owner-coach-file" class="hidden" accept=".xlsx,.xlsm,.csv,.tsv,.docx,.txt,.pdf,.jpg,.jpeg,.png,.webp" />
-                  <p id="owner-coach-file-name" class="owner-coach-file hidden"><span></span><button type="button" class="link-btn" id="owner-coach-file-clear">Quitar</button></p>
+                  <input type="file" id="owner-coach-file" class="hidden" accept=".xlsx,.xlsm,.csv,.tsv,.docx,.txt,.pdf,.jpg,.jpeg,.png,.webp,.heic,image/jpeg,image/png,image/webp" />
+                  <p class="owner-coach-limit">Aquí solo se cambian los datos de tu negocio. El código, las claves y los demás negocios quedan fuera.</p>
+                  <div id="owner-coach-file-name" class="owner-coach-file hidden"><img id="owner-coach-preview" alt="" hidden /><span></span><button type="button" class="link-btn" id="owner-coach-file-clear">Quitar</button></div>
                   <div class="owner-coach-actions hidden" id="owner-coach-confirm">
                     <button type="button" class="btn ghost" id="owner-coach-cancel">No guardar</button>
                     <button type="button" class="btn primary" id="owner-coach-apply">Guardar</button>
@@ -791,7 +793,7 @@
               <section class="ai-pane" data-ai-pane="seguimiento" data-ai-group="avisos">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Seguimiento</h3><p>Si un cliente deja de contestar, la IA le escribe <strong>una sola vez</strong> retomando la conversación. Solo de 8 a. m. a 8 p. m.</p></div>
+                  <div><h3>Seguimiento</h3><p>Si un cliente deja de contestar, la IA le escribe <strong>una sola vez</strong>, antes de que se cumplan 24 horas. Solo de 8 a. m. a 8 p. m. Si dice que no, no le vuelve a escribir.</p></div>
                 </header>
                 <div id="followup-card">
                   <label class="ai-field">
@@ -803,7 +805,6 @@
                       <option value="4">4 horas</option>
                       <option value="8">8 horas</option>
                       <option value="12">12 horas</option>
-                      <option value="24">24 horas</option>
                     </select>
                   </label>
                   <p id="followup-status" class="ai-save-status muted small"></p>
@@ -854,9 +855,14 @@
                 <span class="ai-row-body"><strong data-short="Enviados">Despachados</strong><span class="ai-row-sub" data-ai-sub="done">Los del último mes</span></span>
                 <span class="ai-row-mark" data-ai-mark="done"></span>
               </button>
+              <button type="button" class="ai-row" data-ai-open="sheets">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14v15H5z"/><path d="M5 9.5h14M5 14.5h14M10 4.5v15"/></svg></span>
+                <span class="ai-row-body"><strong data-short="Hoja">Google Sheets</strong><span class="ai-row-sub" data-ai-sub="sheets">Pedidos listos para facturar</span></span>
+                <span class="ai-row-mark" data-ai-mark="sheets"></span>
+              </button>
               <button type="button" class="ai-row" data-ai-open="siigo">
                 <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7.5L19 8v12.5H7z"/><path d="M14.5 3.5V8H19"/><path d="M9.5 12h5M9.5 15.5h5"/></svg></span>
-                <span class="ai-row-body"><strong data-short="Siigo">Siigo</strong><span class="ai-row-sub" data-ai-sub="siigo">Factura electrónica</span></span>
+                <span class="ai-row-body"><strong data-short="Siigo">Siigo</strong><span class="ai-row-sub" data-ai-sub="siigo">Atajo si ya facturas allá</span></span>
                 <span class="ai-row-mark" data-ai-mark="siigo"></span>
               </button>
             </nav>
@@ -883,7 +889,7 @@
               <section class="ai-pane orders-section" data-ai-pane="ready">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Por despachar</h3><p>Si dice <strong>comprobante sin verificar</strong>, revisa que la plata sí te llegó antes de enviarlo.</p></div>
+                  <div><h3>Por despachar</h3><p>Si dice <strong>comprobante sin verificar</strong>, revisa que la plata sí te llegó antes de enviarlo. La factura queda lista aquí: la emite una persona, en Siigo o en el programa que uses.</p></div>
                 </header>
                 <div id="orders-ready" class="orders-list"></div>
                 <p id="orders-ready-empty" class="muted small hidden">Nada pendiente por despachar.</p>
@@ -906,14 +912,50 @@
                 <div id="orders-done" class="orders-list"></div>
                 <p id="orders-done-empty" class="muted small hidden">Todavía no has despachado nada.</p>
               </section>
+              <section class="ai-pane orders-section" data-ai-pane="sheets">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Google Sheets</h3><p>Los pedidos pagados quedan en una hoja. Desde ahí facturas en el programa que uses.</p></div>
+                </header>
+                <section class="site-connect sheets-connect">
+                  <p id="sheets-intro" class="muted small">Conectas Google una vez. Omitel crea la hoja «Facturación · Omitel» y anota ahí cada pedido pagado. No lee tus otras hojas. La factura la emite una persona.</p>
+                  <ol id="sheets-steps" class="sheets-steps">
+                    <li>Conectas Google.</li>
+                    <li>Abres la hoja y copias los datos del pedido.</li>
+                    <li>Facturas en Siigo, Alegra, World Office, la DIAN o el programa que ya uses.</li>
+                    <li>Marcas el pedido como facturado. La fila se actualiza sola.</li>
+                  </ol>
+                  <p id="sheets-unavailable" class="muted small hidden">Google no está configurado en este servidor.</p>
+                  <div id="sheets-connect-form" class="site-connect-form">
+                    <button type="button" id="sheets-connect-btn" class="btn primary small calendar-connect-btn">
+                      <svg class="google-g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                      Conectar Google Sheets
+                    </button>
+                  </div>
+                  <div id="sheets-connected" class="hidden">
+                    <p><strong id="sheets-connected-name"></strong> <span class="muted small">· Conectado</span></p>
+                    <p class="muted small">Abre la hoja, copia los datos y factura en el programa que uses.</p>
+                    <p id="sheets-pending" class="muted small"></p>
+                    <p id="sheets-synced" class="muted small"></p>
+                    <p id="sheets-error" class="sheets-error hidden"></p>
+                    <div class="ai-pane-actions">
+                      <a id="sheets-open" class="btn primary small" href="#" target="_blank" rel="noopener">Abrir la hoja</a>
+                      <button type="button" id="sheets-sync" class="btn ghost small">Actualizar la hoja</button>
+                    </div>
+                    <button type="button" id="sheets-disconnect" class="link-btn">Desconectar</button>
+                  </div>
+                  <p id="sheets-agent-note" class="muted small hidden">Pídele al dueño que conecte Google Sheets.</p>
+                  <p id="sheets-status" class="ai-save-status muted small"></p>
+                </section>
+              </section>
               <section class="ai-pane orders-section" data-ai-pane="siigo">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Siigo</h3><p>Cuando el pago ya está confirmado, emites la factura electrónica desde el pedido.</p></div>
+                  <div><h3>Siigo</h3><p>Si facturas en Siigo, desde aquí la emite una persona. Si usas otro programa, la ficha queda lista en el pedido.</p></div>
                 </header>
                 <section id="siigo-connect" class="site-connect siigo-connect">
                   <h4>Facturación en Siigo</h4>
-                  <p class="muted small">Omitel le pide la factura a Siigo y Siigo la envía a la DIAN. El PDF no es un recibo interno: es la factura de tu cuenta de Siigo.</p>
+                  <p class="muted small">Siigo es opcional. Sin Siigo, copia los datos del pedido y factura en Alegra, World Office, el servicio de la DIAN o el programa que ya uses. Con Siigo, una persona revisa y emite aquí. Siigo la envía a la DIAN.</p>
                   <p id="siigo-plan-note" class="muted small hidden">Conectar Siigo va en el plan Escala.</p>
                   <div id="siigo-connect-form" class="site-connect-form">
                     <p class="muted small">En Siigo Nube: Alianzas → Mi Credencial API. Pega el usuario y la llave. El producto, el comprobante y el vendedor tienen que existir allá.</p>
@@ -1566,6 +1608,6 @@
       </div>
     </form>
   </dialog>
-  <script src="/static/panel/app.js?v=266"></script>
+  <script src="/static/panel/app.js?v=277"></script>
 </body>
 </html>

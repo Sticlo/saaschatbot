@@ -200,6 +200,12 @@ def try_reply(
         result.notes.append(
             f"En un chat real quedaría agendada la cita del {reply.book_slot.date} a las {reply.book_slot.start}."
         )
+    if reply.move_slot is not None:
+        result.notes.append(
+            f"En un chat real la cita pasaría al {reply.move_slot.date} a las {reply.move_slot.start}."
+        )
+    if reply.cancel_slot:
+        result.notes.append("En un chat real la cita quedaría cancelada y el cupo libre.")
     if reply.order is not None and payment_methods_of(profile):
         result.notes.append("En un chat real te llegaría el aviso del pedido y quedaría en Pedidos.")
     if reply.notes:

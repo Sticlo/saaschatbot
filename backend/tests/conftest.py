@@ -41,6 +41,7 @@ settings.ai_burst_quiet_seconds = 0
 settings.ai_burst_max_wait_seconds = 0
 # Seguimientos, recordatorios y avisos tienen sus propias pruebas; las de apagado lo apagan.
 settings.whatsapp_proactive_messages = True
+settings.whatsapp_followup_messages = True
 # Las pruebas locales no deben heredar el registro oficial ni apagar los avisos que ellas miden.
 settings.meta_embedded_signup_config_id = ""
 # El cobro de prueba de $1.000 no debe alterar las órdenes de las cuentas de prueba.

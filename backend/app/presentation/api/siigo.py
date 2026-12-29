@@ -45,6 +45,7 @@ class DefaultsBody(BaseModel):
 class InvoiceBody(BaseModel):
     order_id: uuid.UUID
     payment_confirmed: bool = False
+    authorized: bool = False
     id_type: str = Field(default="13", max_length=4)
     identification: str = Field(max_length=32)
     name: str = Field(default="", max_length=120)
@@ -184,6 +185,13 @@ def create_invoice(body: InvoiceBody, request: Request, current: RequireAgent, d
     )
     db.commit()
     db.refresh(row)
+    try:
+        from app.application.integrations.google_sheets_service import sync_order_sheet
+
+        sync_order_sheet(db, tenant, get_order(db, tenant.id, body.order_id))
+        db.commit()
+    except Exception:
+        db.rollback()
     return siigo_service.invoice_to_dict(row)
 
 

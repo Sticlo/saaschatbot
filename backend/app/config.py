@@ -138,9 +138,11 @@ class Settings(BaseSettings):
     # Seguimientos a quien dejó de responder: escribirle a quien no contesta es lo que más restringe
     # números. Tope diario por negocio y pausa si en 7 días casi nadie responde.
     whatsapp_official_rules: bool = True
-    # Apagado: nada sale por iniciativa propia (seguimientos, recordatorios, avisos al dueño); solo se
-    # responde a quien escribió en las últimas 24 h, como la API oficial sin plantillas.
+    # Apagado: no salen recordatorios ni avisos al dueño por iniciativa propia.
     whatsapp_proactive_messages: bool = False
+    # Seguimiento a quien ya escribió y dejó de contestar, solo dentro de las 24 h y una sola vez.
+    # Apagado hasta que se encienda a propósito: en producción escribiría a clientes reales.
+    whatsapp_followup_messages: bool = False
     followup_daily_cap: int = 5
     followup_min_reply_rate: float = 0.15
     followup_min_sample: int = 40

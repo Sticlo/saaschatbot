@@ -4922,6 +4922,26 @@
     }
   }
 
+  async function openSheetsConnectionResult() {
+    const params = new URLSearchParams(location.search);
+    const result = params.get("sheets");
+    if (!result) return;
+    const msg = params.get("msg") || "";
+    params.delete("sheets");
+    params.delete("msg");
+    const rest = params.toString();
+    history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
+    switchPanelMode("orders");
+    ordersAutoPane = false;
+    openSplitPane($("orders-panel"), "sheets");
+    await loadOrders();
+    ordersAutoPane = false;
+    openSplitPane($("orders-panel"), "sheets");
+    $("sheets-status").textContent = result === "ok"
+      ? "Listo. Los pedidos pagados quedan en tu hoja de Google."
+      : msg || "No se pudo conectar la hoja.";
+  }
+
   async function openCalendarConnectionResult() {
     const params = new URLSearchParams(location.search);
     const result = params.get("calendar");
@@ -5533,8 +5553,8 @@
     }, 600);
   }
 
-  const ownerCoach = { proposalId: null, undoId: null, file: null, busy: false, priorMessage: "", priorReply: "", next: "" };
-  const OWNER_COACH_PLACEHOLDER = "Ejemplo: la IA les ofrece domicilio y aquí solo se recoge.";
+  const ownerCoach = { proposalId: null, undoId: null, file: null, previewUrl: "", busy: false, priorMessage: "", priorReply: "", next: "" };
+  const OWNER_COACH_PLACEHOLDER = "Ejemplo: la IA les ofrece domicilio y aquí solo se recoge. También puedes pegar el pantallazo.";
 
   function setOwnerCoachStatus(text) {
     setStatusText("owner-coach-status", text);
@@ -5566,14 +5586,38 @@
 
   function clearOwnerCoachFile() {
     ownerCoach.file = null;
+    if (ownerCoach.previewUrl) URL.revokeObjectURL(ownerCoach.previewUrl);
+    ownerCoach.previewUrl = "";
     $("owner-coach-file").value = "";
     $("owner-coach-file-name").classList.add("hidden");
+    const preview = $("owner-coach-preview");
+    if (preview) {
+      preview.hidden = true;
+      preview.removeAttribute("src");
+    }
+  }
+
+  function setOwnerCoachFile(file) {
+    ownerCoach.file = file || null;
+    renderOwnerCoachFile();
   }
 
   function renderOwnerCoachFile() {
     const row = $("owner-coach-file-name");
+    const preview = $("owner-coach-preview");
+    if (ownerCoach.previewUrl) URL.revokeObjectURL(ownerCoach.previewUrl);
+    ownerCoach.previewUrl = "";
     row.querySelector("span").textContent = ownerCoach.file ? ownerCoach.file.name : "";
     row.classList.toggle("hidden", !ownerCoach.file);
+    if (!preview) return;
+    if (ownerCoach.file && ownerCoach.file.type.startsWith("image/")) {
+      ownerCoach.previewUrl = URL.createObjectURL(ownerCoach.file);
+      preview.src = ownerCoach.previewUrl;
+      preview.hidden = false;
+    } else {
+      preview.hidden = true;
+      preview.removeAttribute("src");
+    }
   }
 
   function clearOwnerCoachThread() {
@@ -5646,7 +5690,7 @@
     if (ownerCoach.busy) return;
     const message = $("owner-coach-input").value.trim();
     if (!message && !ownerCoach.file) {
-      setOwnerCoachStatus(ownerCoach.priorReply ? "Escribe lo que falta." : "Escribe el cambio o lo que te pasa, o sube el archivo.");
+      setOwnerCoachStatus(ownerCoach.priorReply ? "Escribe lo que falta." : "Escribe el cambio o lo que te pasa, o sube el pantallazo.");
       $("owner-coach-input").focus();
       return;
     }
@@ -5675,10 +5719,10 @@
     }
     if (ownerCoach.file) body.append("file", ownerCoach.file);
     try {
-      const result = await api("/outbound/owner-coach", { method: "POST", body }, 90000);
+      const result = await api("/outbound/owner-coach", { method: "POST", body }, 120000);
       renderOwnerCoachPreview(result);
       if (!result.proposal_id && result.reply && result.next === "ask") {
-        const said = message || "Subí un archivo.";
+        const said = message || "Subí un pantallazo.";
         ownerCoach.priorMessage = ownerCoach.priorMessage
           ? `${ownerCoach.priorMessage}\n${said}`.slice(0, 2000)
           : said;
@@ -6513,11 +6557,13 @@
         state.salesDocs = await api("/sales-documents").catch(() => state.salesDocs);
       }
       state.siigo = await api("/siigo").catch(() => state.siigo);
+      state.sheets = await api("/orders/sheets").catch(() => state.sheets);
     } catch {
       state.orders = state.orders || [];
     }
     renderOrders();
     renderSiigo();
+    renderSheets();
   }
 
   function setOrdersStatus(text) {
@@ -6549,20 +6595,29 @@
     const paid = o.status === "ready" || o.status === "dispatched";
     const siigoReady = !!state.siigo?.allowed && !!state.siigo?.connected;
     const invoiceBtn = state.canWrite && paid && siigoReady
-      ? `<button type="button" class="btn ghost small" data-order-invoice="${o.id}">${invoice ? "Ver factura" : "Emitir factura"}</button>`
+      ? `<button type="button" class="btn ghost small" data-order-invoice="${o.id}">${invoice ? "Ver factura" : "Revisar y facturar"}</button>`
+      : "";
+    const sheetBtn = state.canWrite && paid
+      ? `<button type="button" class="btn ghost small" data-order-sheet="${o.id}">${o.invoice_done ? "Ver ficha" : "Datos para facturar"}</button>`
       : "";
     let actions = chat;
     if (state.canWrite && o.status === "ready") {
-      actions = `<button type="button" class="btn primary small" data-order-dispatch="${o.id}">Marcar despachado</button>${receipt}${invoiceBtn}${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
+      actions = `<button type="button" class="btn primary small" data-order-dispatch="${o.id}">Marcar despachado</button>${receipt}${sheetBtn}${invoiceBtn}${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
     } else if (state.canWrite && o.status === "pending") {
       actions = `<button type="button" class="btn ghost small" data-order-paid="${o.id}">Ya pagó</button>${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
-    } else if (receipt || invoiceBtn) {
-      actions = `${receipt}${invoiceBtn}${chat}`;
+    } else if (receipt || sheetBtn || invoiceBtn) {
+      actions = `${receipt}${sheetBtn}${invoiceBtn}${chat}`;
     }
     const stampClass = invoice?.stamp_status === "Accepted" ? " is-ok" : invoice?.stamp_status === "Rejected" ? " is-bad" : "";
     const stamp = invoice
       ? `<p class="order-stamp${stampClass}">${escapeHtml(invoice.number || "Factura")} · ${escapeHtml(invoice.stamp_label || "")}</p>`
-      : "";
+      : paid && o.invoice_done
+        ? `<p class="order-stamp is-ok">Facturada. La emitió una persona.</p>`
+        : paid
+          ? `<p class="order-stamp">Lista para facturar. La emite una persona.</p>`
+          : o.invoice_requested
+            ? `<p class="order-stamp">Pidió factura. Queda lista cuando confirmes el pago.</p>`
+            : "";
     return `
       <article class="order-card${o.status === "cancelled" ? " is-cancelled" : ""}" data-order-id="${o.id}">
         <header class="order-head">
@@ -6581,6 +6636,7 @@
           </div>
         </div>
         <div class="order-invoice hidden">${invoiceFormHtml(o, invoice)}</div>
+        <div class="order-invoice order-sheet hidden"></div>
         <div class="alert-actions order-actions">${actions}</div>
       </article>`;
   }
@@ -6604,6 +6660,26 @@
     const siigo = state.siigo;
     const siigoSub = !siigo ? "Factura electrónica" : !siigo.allowed ? "Va en el plan Escala" : siigo.connected ? "Conectado" : "Sin conectar";
     setSplitRow(panel, "siigo", siigoSub, siigo?.allowed && !siigo.connected ? "todo" : "");
+    const sheets = state.sheets;
+    const pendingSheet = Number(sheets?.pending || 0);
+    const sheetsSub = !sheets
+      ? "Pedidos listos para facturar"
+      : sheets.last_error
+        ? "Hay que revisarla"
+        : sheets.connected
+          ? pendingSheet
+            ? pendingSheet === 1
+              ? "1 pedido por facturar"
+              : `${pendingSheet} pedidos por facturar`
+            : "Conectado"
+          : "Sin conectar";
+    setSplitRow(
+      panel,
+      "sheets",
+      sheetsSub,
+      sheets?.last_error || (sheets && !sheets.connected) ? "todo" : pendingSheet ? "count" : "",
+      pendingSheet,
+    );
     pickOrdersPane();
     const badge = $("orders-badge");
     badge.textContent = String(groups.ready.length);
@@ -6701,9 +6777,17 @@
       issueOrderReceipt(btn.dataset.orderReceipt);
     } else if (btn.dataset.orderInvoice) {
       openOrderInvoice(card, btn.dataset.orderInvoice);
-    } else if (btn.hasAttribute("data-invoice-back")) {
-      card.querySelector(".order-invoice")?.classList.add("hidden");
+    } else if (btn.dataset.orderSheet) {
+      openOrderSheet(card, btn.dataset.orderSheet);
+    } else if (btn.hasAttribute("data-invoice-back") || btn.hasAttribute("data-sheet-back")) {
+      card.querySelectorAll(".order-invoice").forEach((box) => box.classList.add("hidden"));
       card.querySelector(".order-actions")?.classList.remove("hidden");
+    } else if (btn.dataset.sheetSave) {
+      saveOrderSheet(card, btn.dataset.sheetSave, false);
+    } else if (btn.dataset.sheetCopy) {
+      saveOrderSheet(card, btn.dataset.sheetCopy, true);
+    } else if (btn.dataset.sheetDone) {
+      markOrderInvoiced(card, btn.dataset.sheetDone);
     } else if (btn.dataset.invoiceConfirm) {
       emitOrderInvoice(card, btn.dataset.invoiceConfirm);
     } else if (btn.dataset.invoicePdf) {
@@ -6762,18 +6846,18 @@
     return `
       <label class="ai-field"><span>Documento</span>
         <select data-invoice-id-type>
-          <option value="13">Cédula</option>
-          <option value="31">NIT</option>
+          <option value="13"${order.invoice_id_type === "31" ? "" : " selected"}>Cédula</option>
+          <option value="31"${order.invoice_id_type === "31" ? " selected" : ""}>NIT</option>
         </select>
       </label>
-      <label class="ai-field"><span>Número</span><input type="text" data-invoice-id maxlength="32" inputmode="numeric" placeholder="Cédula o NIT" /></label>
-      <label class="ai-field"><span>Nombre o razón social</span><input type="text" data-invoice-name maxlength="120" value="${escapeHtml(order.customer || order.contact_name || "")}" /></label>
+      <label class="ai-field"><span>Número</span><input type="text" data-invoice-id maxlength="32" inputmode="numeric" placeholder="Cédula o NIT" value="${escapeHtml(order.invoice_number || "")}" /></label>
+      <label class="ai-field"><span>Nombre o razón social</span><input type="text" data-invoice-name maxlength="120" value="${escapeHtml(order.invoice_name || order.customer || order.contact_name || "")}" /></label>
       <label class="ai-field"><span>Apellido</span><input type="text" data-invoice-last maxlength="80" placeholder="Si es cédula" /></label>
       <label class="ai-field"><span>Dirección</span><input type="text" data-invoice-address maxlength="256" value="${escapeHtml(order.delivery || "")}" /></label>
       <label class="ai-field"><span>Ciudad</span><select data-invoice-city>${cities}</select></label>
       <label class="ai-field"><span>Producto en Siigo</span><select data-invoice-product>${products}</select></label>
       <label class="ai-field"><span>Valor pagado</span><input type="number" data-invoice-amount min="1" step="1" value="${amount}" /></label>
-      <label><input type="checkbox" data-invoice-paid /> Confirmo que el pago sí me llegó</label>
+      <label><input type="checkbox" data-invoice-paid /> Revisé los datos, el pago sí me llegó y autorizo emitir esta factura</label>
       <div class="alert-actions">
         <button type="button" class="btn primary small" data-invoice-confirm="${order.id}">Emitir factura en Siigo</button>
         <button type="button" class="btn ghost small" data-invoice-back>Volver</button>
@@ -6785,6 +6869,100 @@
     if (!el) return;
     const empty = emptyLabel ? `<option value="">${escapeHtml(emptyLabel)}</option>` : "";
     el.innerHTML = empty + optionList(rows, valueKey, labelKey, selected);
+  }
+
+  function sheetsWhen(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  function renderSheets() {
+    const conn = state.sheets;
+    const owner = !!state.canManageGlobal;
+    const available = conn?.available !== false;
+    const connected = !!conn?.connected;
+    $("sheets-unavailable")?.classList.toggle("hidden", available || !conn);
+    $("sheets-intro")?.classList.toggle("hidden", connected);
+    $("sheets-steps")?.classList.toggle("hidden", connected);
+    $("sheets-connect-form")?.classList.toggle("hidden", !owner || connected || !available);
+    $("sheets-connected")?.classList.toggle("hidden", !connected);
+    $("sheets-agent-note")?.classList.toggle("hidden", owner || connected || !available);
+    $("sheets-disconnect")?.classList.toggle("hidden", !owner);
+    $("sheets-sync")?.classList.toggle("hidden", !owner);
+    if (!connected) return;
+    $("sheets-connected-name").textContent = conn.email || "Google Sheets";
+    const pending = Number(conn.pending || 0);
+    $("sheets-pending").textContent = pending
+      ? pending === 1
+        ? "Hay 1 pedido todavía sin facturar."
+        : `Hay ${pending} pedidos todavía sin facturar.`
+      : "No hay pedidos pendientes de facturar.";
+    const when = sheetsWhen(conn.synced_at);
+    $("sheets-synced").textContent = when ? `Última actualización: ${when}.` : "Todavía no se ha actualizado.";
+    const error = $("sheets-error");
+    error.textContent = conn.last_error || "";
+    error.classList.toggle("hidden", !conn.last_error);
+    const open = $("sheets-open");
+    if (conn.url) {
+      open.href = conn.url;
+      open.classList.remove("hidden");
+    } else {
+      open.removeAttribute("href");
+      open.classList.add("hidden");
+    }
+  }
+
+  async function connectSheets() {
+    const status = $("sheets-status");
+    const btn = $("sheets-connect-btn");
+    status.textContent = "Abriendo Google…";
+    if (btn) btn.disabled = true;
+    try {
+      const started = await api("/orders/sheets/connect", { method: "POST" });
+      if (started?.url) window.location.href = started.url;
+      else status.textContent = "No se pudo abrir Google.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo conectar la hoja.";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function syncSheets() {
+    const status = $("sheets-status");
+    const btn = $("sheets-sync");
+    status.textContent = "Actualizando la hoja…";
+    if (btn) btn.disabled = true;
+    try {
+      state.sheets = await api("/orders/sheets/sync", { method: "POST" }, 45000);
+      const wrote = Number(state.sheets?.wrote || 0);
+      const failed = Number(state.sheets?.failed || 0);
+      if (failed) status.textContent = "Algunos pedidos no se pudieron escribir. Revisa el aviso de arriba.";
+      else if (!wrote) status.textContent = "No había pedidos pagados para anotar.";
+      else status.textContent = wrote === 1 ? "Quedó 1 pedido en la hoja." : `Quedaron ${wrote} pedidos en la hoja.`;
+      renderSheets();
+      renderOrders();
+    } catch (err) {
+      status.textContent = err.message || "No se pudo actualizar la hoja.";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function disconnectSheets() {
+    if (!confirm("¿Desconectar Google Sheets? La hoja se queda en tu Google. Los pedidos nuevos dejan de copiarse.")) return;
+    const status = $("sheets-status");
+    status.textContent = "Desconectando…";
+    try {
+      state.sheets = await api("/orders/sheets", { method: "DELETE" });
+      status.textContent = "La hoja quedó desconectada. El archivo sigue en tu Google.";
+      renderSheets();
+      renderOrders();
+    } catch (err) {
+      status.textContent = err.message || "No se pudo desconectar.";
+    }
   }
 
   function renderSiigo() {
@@ -6883,20 +7061,128 @@
 
   function openOrderInvoice(card, orderId) {
     if (!card) return;
-    const box = card.querySelector(".order-invoice");
+    const box = card.querySelector(".order-invoice:not(.order-sheet)");
     const order = (state.orders || []).find((row) => row.id === orderId);
     if (!box || !order) return;
+    card.querySelector(".order-sheet")?.classList.add("hidden");
     box.innerHTML = invoiceFormHtml(order, invoiceForOrder(orderId));
     box.classList.remove("hidden");
     card.querySelector(".order-actions")?.classList.add("hidden");
     box.querySelector("[data-invoice-id]")?.focus();
   }
 
+  function invoiceDocLabel(type) {
+    return type === "31" ? "NIT" : "Cédula";
+  }
+
+  function invoiceSheetText(order, box) {
+    const name = box?.querySelector("[data-sheet-name]")?.value.trim() || order.invoice_name || order.customer || order.contact_name || "";
+    const type = box?.querySelector("[data-sheet-type]")?.value || order.invoice_id_type || "13";
+    const number = box?.querySelector("[data-sheet-number]")?.value.trim() || order.invoice_number || "";
+    const email = box?.querySelector("[data-sheet-email]")?.value.trim() || order.invoice_email || "";
+    return [
+      "Datos para factura electrónica",
+      `Nombre: ${name || "falta"}`,
+      `Documento: ${invoiceDocLabel(type)} ${number || "falta"}`,
+      `Correo: ${email || "no lo dio"}`,
+      `Pedido: ${order.items || ""}`,
+      `Valor: ${order.total || ""}`,
+    ].join("\n");
+  }
+
+  function orderSheetHtml(order) {
+    const name = order.invoice_name || order.customer || order.contact_name || "";
+    const done = order.invoice_done
+      ? `<p class="muted small">Esta factura ya la marcaste como emitida. Si te equivocaste, puedes corregir los datos.</p>`
+      : `<p class="muted small">Copia estos datos y emite la factura en Siigo, Alegra, World Office, el servicio de la DIAN o el programa que uses. Omitel no la emite sola.</p>`;
+    return `
+      ${done}
+      <label class="ai-field"><span>Nombre o razón social</span><input type="text" data-sheet-name maxlength="160" value="${escapeHtml(name)}" /></label>
+      <label class="ai-field"><span>Documento</span>
+        <select data-sheet-type>
+          <option value="13"${order.invoice_id_type === "31" ? "" : " selected"}>Cédula</option>
+          <option value="31"${order.invoice_id_type === "31" ? " selected" : ""}>NIT</option>
+        </select>
+      </label>
+      <label class="ai-field"><span>Número</span><input type="text" data-sheet-number maxlength="32" inputmode="numeric" placeholder="Cédula o NIT" value="${escapeHtml(order.invoice_number || "")}" /></label>
+      <label class="ai-field"><span>Correo, si lo dio</span><input type="email" data-sheet-email maxlength="180" value="${escapeHtml(order.invoice_email || "")}" /></label>
+      <label><input type="checkbox" data-sheet-issued /> Ya la emití en mi programa de facturación</label>
+      <div class="alert-actions">
+        <button type="button" class="btn primary small" data-sheet-copy="${order.id}">Copiar datos</button>
+        <button type="button" class="btn ghost small" data-sheet-save="${order.id}">Guardar</button>
+        <button type="button" class="btn ghost small" data-sheet-done="${order.id}">Marcar facturada</button>
+        <button type="button" class="btn ghost small" data-sheet-back>Volver</button>
+      </div>`;
+  }
+
+  function openOrderSheet(card, orderId) {
+    if (!card) return;
+    const box = card.querySelector(".order-sheet");
+    const order = (state.orders || []).find((row) => row.id === orderId);
+    if (!box || !order) return;
+    card.querySelector(".order-invoice:not(.order-sheet)")?.classList.add("hidden");
+    box.innerHTML = orderSheetHtml(order);
+    box.classList.remove("hidden");
+    card.querySelector(".order-actions")?.classList.add("hidden");
+    box.querySelector("[data-sheet-name]")?.focus();
+  }
+
+  function sheetPayload(box) {
+    return {
+      invoice_requested: true,
+      invoice_id_type: box.querySelector("[data-sheet-type]")?.value || "13",
+      invoice_number: box.querySelector("[data-sheet-number]")?.value.trim() || "",
+      invoice_name: box.querySelector("[data-sheet-name]")?.value.trim() || "",
+      invoice_email: box.querySelector("[data-sheet-email]")?.value.trim() || "",
+    };
+  }
+
+  async function saveOrderSheet(card, orderId, copy) {
+    const box = card?.querySelector(".order-sheet");
+    const order = (state.orders || []).find((row) => row.id === orderId);
+    if (!box || !order) return;
+    setOrdersStatus("Guardando los datos para facturar…");
+    try {
+      const saved = await api(`/orders/${orderId}/invoice`, { method: "PATCH", body: JSON.stringify(sheetPayload(box)) });
+      state.orders = (state.orders || []).map((row) => (row.id === saved.id ? saved : row));
+      if (copy) {
+        await navigator.clipboard.writeText(invoiceSheetText(saved, box));
+        setOrdersStatus("Datos copiados. Emítela en el programa que uses.");
+      } else {
+        setOrdersStatus("Datos guardados. La factura la emite una persona.");
+      }
+      renderOrders();
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudieron guardar los datos.");
+    }
+  }
+
+  async function markOrderInvoiced(card, orderId) {
+    const box = card?.querySelector(".order-sheet");
+    if (!box) return;
+    if (!box.querySelector("[data-sheet-issued]")?.checked) {
+      setOrdersStatus("Márcala como facturada solo cuando ya la emitiste en tu programa.");
+      return;
+    }
+    setOrdersStatus("Guardando…");
+    try {
+      const saved = await api(`/orders/${orderId}/invoice`, {
+        method: "PATCH",
+        body: JSON.stringify({ ...sheetPayload(box), invoice_done: true }),
+      });
+      state.orders = (state.orders || []).map((row) => (row.id === saved.id ? saved : row));
+      setOrdersStatus("Quedó marcada como facturada.");
+      renderOrders();
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudo marcar.");
+    }
+  }
+
   async function emitOrderInvoice(card, orderId) {
     const box = card?.querySelector(".order-invoice");
     if (!box) return;
     if (!box.querySelector("[data-invoice-paid]")?.checked) {
-      setOrdersStatus("Confirma que el pago sí te llegó antes de emitir la factura.");
+      setOrdersStatus("Revisa los datos y autoriza emitir la factura. El pago tiene que haber llegado.");
       return;
     }
     setOrdersStatus("Emitiendo la factura en Siigo…");
@@ -6906,6 +7192,7 @@
         body: JSON.stringify({
           order_id: orderId,
           payment_confirmed: true,
+          authorized: true,
           id_type: box.querySelector("[data-invoice-id-type]")?.value || "13",
           identification: box.querySelector("[data-invoice-id]")?.value.trim() || "",
           name: box.querySelector("[data-invoice-name]")?.value.trim() || "",
@@ -10417,8 +10704,13 @@
   $("owner-coach-file-btn")?.addEventListener("click", () => $("owner-coach-file").click());
   $("owner-coach-file-clear")?.addEventListener("click", () => clearOwnerCoachFile());
   $("owner-coach-file")?.addEventListener("change", () => {
-    ownerCoach.file = $("owner-coach-file").files?.[0] || null;
-    renderOwnerCoachFile();
+    setOwnerCoachFile($("owner-coach-file").files?.[0] || null);
+  });
+  $("owner-coach-input")?.addEventListener("paste", (e) => {
+    const file = imageFromClipboard(e);
+    if (!file || ownerCoach.proposalId) return;
+    e.preventDefault();
+    setOwnerCoachFile(file);
   });
   $("owner-coach-input")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -10427,6 +10719,11 @@
     }
   });
   document.querySelector(".owner-coach")?.addEventListener("click", (e) => {
+    const shot = e.target.closest("[data-coach-shot]");
+    if (shot && !ownerCoach.proposalId) {
+      $("owner-coach-file").click();
+      return;
+    }
     const chip = e.target.closest("[data-coach-chip]");
     if (!chip || ownerCoach.proposalId) return;
     clearOwnerCoachThread();
@@ -10473,6 +10770,9 @@
   $("shopify-connect-btn")?.addEventListener("click", connectShopify);
   $("shopify-sync")?.addEventListener("click", syncShopify);
   $("shopify-disconnect")?.addEventListener("click", disconnectShopify);
+  $("sheets-connect-btn")?.addEventListener("click", connectSheets);
+  $("sheets-sync")?.addEventListener("click", syncSheets);
+  $("sheets-disconnect")?.addEventListener("click", disconnectSheets);
   $("siigo-connect-btn")?.addEventListener("click", connectSiigo);
   $("siigo-refresh")?.addEventListener("click", refreshSiigo);
   $("siigo-defaults-btn")?.addEventListener("click", saveSiigoDefaults);
@@ -11301,6 +11601,7 @@
     await openChatFromLink();
     await openSiteConnectionResult();
     await openCalendarConnectionResult();
+    await openSheetsConnectionResult();
   }
 
   // Las alertas de WhatsApp traen /panel?chat=<id>: se abre directo ese chat.

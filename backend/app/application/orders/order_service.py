@@ -79,11 +79,71 @@ def record_ai_order(db: Session, tenant: Tenant, conversation: Conversation, sum
         value = getattr(summary, field)
         if value:
             setattr(order, field, value)
+    _apply_invoice_data(order, summary)
     if summary.paid:
         order.payment_proof = True
     if order.status == STATUS_PENDING and (order.payment_proof or is_cash_on_delivery(order.payment)):
         order.status = STATUS_READY
     db.flush()
+    return order
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_ID_DIGITS = re.compile(r"\D+")
+
+
+def _invoice_id_type(value: str) -> str:
+    text = (value or "").strip().lower()
+    if text in {"31", "nit"}:
+        return "31"
+    if text in {"13", "cc", "cedula", "cédula"}:
+        return "13"
+    return ""
+
+
+def _apply_invoice_data(order: Order, summary: OrderSummary) -> None:
+    if summary.invoice_requested:
+        order.invoice_requested = True
+    id_type = _invoice_id_type(summary.invoice_id_type)
+    if id_type:
+        order.invoice_id_type = id_type
+    number = _ID_DIGITS.sub("", summary.invoice_number or "")[:32]
+    if number:
+        order.invoice_number = number
+        order.invoice_requested = True
+    name = " ".join((summary.invoice_name or "").split())[:160]
+    if name:
+        order.invoice_name = name
+        order.invoice_requested = True
+    email = (summary.invoice_email or "").strip()[:180]
+    if email and _EMAIL_RE.match(email):
+        order.invoice_email = email
+
+
+def save_invoice_data(order: Order, data: dict) -> Order:
+    """La persona completa o corrige la ficha. Esto no emite la factura."""
+    if order.status not in (STATUS_READY, STATUS_DISPATCHED):
+        raise OrderError("La ficha para facturar queda lista cuando el pedido ya está pagado.")
+    if "invoice_id_type" in data:
+        order.invoice_id_type = _invoice_id_type(str(data.get("invoice_id_type") or ""))
+    if "invoice_number" in data:
+        order.invoice_number = _ID_DIGITS.sub("", str(data.get("invoice_number") or ""))[:32]
+    if "invoice_name" in data:
+        order.invoice_name = " ".join(str(data.get("invoice_name") or "").split())[:160]
+    if "invoice_email" in data:
+        email = str(data.get("invoice_email") or "").strip()[:180]
+        if email and not _EMAIL_RE.match(email):
+            raise OrderError("Ese correo no se ve bien. Revísalo o déjalo vacío.")
+        order.invoice_email = email
+    if data.get("invoice_requested") is True or order.invoice_number or order.invoice_name:
+        order.invoice_requested = True
+    if data.get("invoice_done") is True:
+        if not order.invoice_number or not (order.invoice_name or order.customer or order.contact_name):
+            raise OrderError("Antes de marcarla facturada, deja el nombre y la cédula o el NIT.")
+        order.invoice_done = True
+        order.invoice_requested = True
+    elif data.get("invoice_done") is False:
+        order.invoice_done = False
     return order
 
 
@@ -221,6 +281,12 @@ def order_to_dict(order: Order) -> dict:
         "delivery": order.delivery,
         "payment": order.payment,
         "payment_proof": order.payment_proof,
+        "invoice_requested": bool(order.invoice_requested),
+        "invoice_id_type": order.invoice_id_type or "",
+        "invoice_number": order.invoice_number or "",
+        "invoice_name": order.invoice_name or "",
+        "invoice_email": order.invoice_email or "",
+        "invoice_done": bool(order.invoice_done),
         "status": order.status,
         "tracking": order.tracking,
         "dispatched_at": order.dispatched_at.isoformat() if order.dispatched_at else None,

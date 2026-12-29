@@ -178,6 +178,12 @@ class TenantProfile(Base):
     google_calendar_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     # Con el calendario conectado, cada cita nueva sale con su enlace de Meet.
     google_calendar_meet: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Hoja que Omitel crea en el Google del negocio. Solo esa hoja: drive.file.
+    google_sheets_refresh_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    google_sheets_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    google_sheets_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    google_sheets_last_error: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    google_sheets_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # Lo que vale en promedio un servicio o venta: convierte las citas de la IA en plata.
     avg_ticket_cop: Mapped[Optional[int]] = mapped_column(nullable=True)
     # Mes ("2026-09") del último resumen de resultados enviado al dueño.

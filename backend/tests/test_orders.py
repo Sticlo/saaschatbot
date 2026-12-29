@@ -204,3 +204,89 @@ def test_no_followup_to_someone_who_already_bought():
         record_ai_order(db, tenant, pending, _summary())
         assert {c.contact_name for c in due_followups(db, tenant, NOW)} == {"Solo preguntó", "Falta pagar"}
         db.rollback()
+
+
+def test_invoice_request_keeps_only_the_buyer_data():
+    from app.application.ai.ai_shortcut_service import parse_order
+
+    summary = parse_order(
+        {
+            "items": "2 camisetas",
+            "invoice_requested": True,
+            "invoice_id_type": "13",
+            "invoice_number": "1.020.304",
+            "invoice_name": "Laura Gómez",
+            "invoice_email": "laura@correo.test",
+        }
+    )
+    assert summary is not None
+    assert summary.invoice_requested is True
+    assert summary.invoice_number == "1.020.304"
+    assert summary.invoice_email == "laura@correo.test"
+
+
+@requires_db
+def test_paid_order_keeps_the_invoice_sheet_and_a_person_marks_it(client: TestClient):
+    from app.application.ai.ai_shortcut_service import OrderSummary
+    from app.application.orders.order_service import record_ai_order
+    from app.infrastructure.persistence.database import SessionLocal
+
+    auth = _register(client)
+    headers = {"Authorization": f"Bearer {auth['access_token']}"}
+    tenant_id = uuid.UUID(client.get("/api/v1/tenants/me", headers=headers).json()["id"])
+    with SessionLocal() as db:
+        tenant, chat = _tenant_and_chat(db, tenant_id)
+        order = record_ai_order(
+            db,
+            tenant,
+            chat,
+            OrderSummary(
+                items="2 camisetas negras talla M",
+                total="$80.000",
+                customer="Laura Gómez",
+                delivery="Calle 10",
+                payment="Nequi",
+                paid=True,
+                invoice_requested=True,
+                invoice_id_type="cédula",
+                invoice_number="1.020.304",
+                invoice_name="Laura Gómez",
+                invoice_email="laura@correo.test",
+            ),
+        )
+        order_id = str(order.id)
+        db.commit()
+
+    [listed] = client.get("/api/v1/orders", headers=headers).json()
+    assert listed["status"] == "ready"
+    assert listed["invoice_requested"] is True
+    assert listed["invoice_id_type"] == "13"
+    assert listed["invoice_number"] == "1020304"
+    assert listed["invoice_done"] is False
+
+    saved = client.patch(
+        f"/api/v1/orders/{order_id}/invoice",
+        headers=headers,
+        json={"invoice_email": "laura@correo.test", "invoice_name": "Laura Gómez"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["invoice_done"] is False
+
+    marked = client.patch(
+        f"/api/v1/orders/{order_id}/invoice",
+        headers=headers,
+        json={
+            "invoice_name": "Laura Gómez",
+            "invoice_number": "1020304",
+            "invoice_done": True,
+        },
+    )
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["invoice_done"] is True
+
+    other = {"Authorization": f"Bearer {_register(client)['access_token']}"}
+    assert client.patch(
+        f"/api/v1/orders/{order_id}/invoice",
+        headers=other,
+        json={"invoice_done": True},
+    ).status_code == 404

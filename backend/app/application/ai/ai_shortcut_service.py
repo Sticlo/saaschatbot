@@ -68,7 +68,7 @@ STAGE_RANK = {STAGE_CHATTING: 0, STAGE_INTERESTED: 1, STAGE_CLOSING: 2}
 _REPLY_FORMAT = """
 
 Responde SOLO con JSON válido (sin markdown), exactamente con estas claves:
-{{"message":"tu respuesta al cliente","shortcut_id":null,{photo_key}"book_slot":null,"stage":"conversando","missing":"","chosen":"","notes":null{order_key}}}
+{{"message":"tu respuesta al cliente","shortcut_id":null,{photo_key}"book_slot":null,"move_slot":null,"cancel_slot":false,"stage":"conversando","missing":"","chosen":"","notes":null{order_key}}}
 {key_rules}missing = si el cliente preguntó algo que NO está en la información del negocio y por eso no pudiste
 responderlo, escribe en pocas palabras qué dato te faltó (ej. "costo del envío a Cali", "si hay talla 42").
 Si pudiste responder todo, "". No lo uses para cosas que el cliente debe decirte (su dirección, su talla).
@@ -112,11 +112,12 @@ No digas que lo pasas con un asesor u otra persona ni que eres un bot.
 
 order = null mientras el cliente no haya confirmado qué lleva. Cuando lo confirme y tengas cómo
 entregárselo, llénalo (y repítelo igual en las respuestas siguientes, actualizando lo que cambie):
-{"items":"2 camisetas negras talla M","total":"$120.000","customer":"Laura Gómez","delivery":"Cra 45 #10-20, Laureles, Medellín","payment":"Nequi","paid":false}
+{"items":"2 camisetas negras talla M","total":"$120.000","customer":"Laura Gómez","delivery":"Cra 45 #10-20, Laureles, Medellín","payment":"Nequi","paid":false,"invoice_requested":false,"invoice_id_type":"","invoice_number":"","invoice_name":"","invoice_email":""}
 - total: solo si sale de los precios del negocio; si no lo sabes, "".
 - delivery: dirección completa, o "recoge en el local".
 - payment: el medio que eligió; "" si aún no lo dice.
 - paid: true solo si ya mandó el comprobante o la foto de la transferencia.
+- Si pide factura electrónica, invoice_requested true. Pídele solo nombre o razón social, cédula o NIT, y el correo si quiere recibirla. No pidas dirección, teléfono ni RUT para facturar. invoice_id_type es "13" si es cédula o "31" si es NIT. No digas que ya está emitida: el equipo la revisa y la emite.
 Para citas y reservas no uses order."""
 
 
@@ -138,7 +139,7 @@ def reply_format_instruction(
         )
     if not booking_enabled:
         rules.append(
-            "- book_slot siempre null. Si piden una cita o reserva, no la confirmes tú: es stage \"cierre\"."
+            "- book_slot, move_slot y cancel_slot siempre null o false. Si piden una cita o reserva, no la confirmes tú: es stage \"cierre\"."
         )
     key_rules = ("\n".join(rules) + "\n") if rules else ""
     return _REPLY_FORMAT.format(
@@ -172,6 +173,8 @@ class AiGeneratedReply:
     message: str
     shortcut_id: Optional[str] = None
     book_slot: Optional["BookSlotRequest"] = None
+    move_slot: Optional["BookSlotRequest"] = None
+    cancel_slot: bool = False
     stage: str = STAGE_CHATTING
     order: Optional["OrderSummary"] = None
     # Lo que el cliente preguntó y no está en la información del negocio.
@@ -194,6 +197,11 @@ class OrderSummary:
     delivery: str = ""
     payment: str = ""
     paid: bool = False
+    invoice_requested: bool = False
+    invoice_id_type: str = ""
+    invoice_number: str = ""
+    invoice_name: str = ""
+    invoice_email: str = ""
     # (ref del producto, cantidad): con esto se descuenta lo vendido.
     lines: tuple[tuple[str, int], ...] = ()
 
@@ -243,6 +251,12 @@ def parse_order(raw: Any) -> Optional[OrderSummary]:
         delivery=field("delivery"),
         payment=field("payment"),
         paid=paid is True or str(paid).strip().lower() == "true",
+        invoice_requested=raw.get("invoice_requested") is True
+        or str(raw.get("invoice_requested") or "").strip().lower() == "true",
+        invoice_id_type=field("invoice_id_type")[:4],
+        invoice_number=field("invoice_number")[:32],
+        invoice_name=field("invoice_name")[:160],
+        invoice_email=field("invoice_email")[:180],
         lines=_order_lines(raw.get("lines")),
     )
 
@@ -1287,6 +1301,8 @@ def parse_ai_reply(
         return AiGeneratedReply(message="")
 
     book_slot = parse_book_slot(data.get("book_slot"), valid_keys=book_keys)
+    move_slot = parse_book_slot(data.get("move_slot"), valid_keys=book_keys)
+    cancel_slot = data.get("cancel_slot") is True
     stage = str(data.get("stage") or "").strip().lower()
     if stage not in STAGE_RANK:
         stage = STAGE_CHATTING
@@ -1295,6 +1311,8 @@ def parse_ai_reply(
         message=message,
         shortcut_id=shortcut_id,
         book_slot=book_slot,
+        move_slot=move_slot,
+        cancel_slot=cancel_slot,
         stage=stage,
         order=parse_order(data.get("order")),
         missing=clean_topic(data.get("missing")),

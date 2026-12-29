@@ -519,6 +519,7 @@ def _customer_payload(data: dict) -> dict:
 
 
 def issue_invoice(db: Session, tenant: Tenant, order_id: uuid.UUID, data: dict) -> SiigoInvoice:
+    """Solo una persona del panel emite. Ni la IA ni el comprobante llaman esto solos."""
     existing = (
         db.query(SiigoInvoice)
         .filter(SiigoInvoice.tenant_id == tenant.id, SiigoInvoice.order_id == order_id)
@@ -527,6 +528,8 @@ def issue_invoice(db: Session, tenant: Tenant, order_id: uuid.UUID, data: dict) 
     if existing is not None:
         return existing
     _require_allowed(db, tenant)
+    if not data.get("authorized"):
+        raise SiigoError("La factura electrónica la emite una persona. Déjala lista y revísala antes.")
     if not data.get("payment_confirmed"):
         raise SiigoError("Confirma que el pago sí te llegó antes de emitir la factura.")
     order = get_order(db, tenant.id, order_id)
@@ -601,6 +604,13 @@ def issue_invoice(db: Session, tenant: Tenant, order_id: uuid.UUID, data: dict) 
         total_cop=int(created.get("total") or amount),
     )
     db.add(row)
+    order.invoice_requested = True
+    order.invoice_done = True
+    if identification:
+        order.invoice_number = identification[:32]
+    name = " ".join(part for part in (str(data.get("name") or "").strip(), str(data.get("last_name") or "").strip()) if part)
+    if name:
+        order.invoice_name = name[:160]
     db.flush()
     return row
 

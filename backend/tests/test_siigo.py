@@ -192,6 +192,7 @@ def test_invoice_needs_a_paid_order_and_is_not_duplicated(client: TestClient, mo
         json={
             "order_id": pending_id,
             "payment_confirmed": True,
+            "authorized": True,
             "identification": "10203040",
             "name": "Laura",
             "last_name": "Gomez",
@@ -204,9 +205,28 @@ def test_invoice_needs_a_paid_order_and_is_not_duplicated(client: TestClient, mo
     assert "pagado" in blocked.json()["detail"]
 
     order_id = _paid_order(account["email"])
+    unattended = client.post(
+        "/api/v1/siigo/invoices",
+        headers=account["headers"],
+        json={
+            "order_id": order_id,
+            "payment_confirmed": True,
+            "identification": "10203040",
+            "name": "Laura",
+            "last_name": "Gomez",
+            "address": "Calle 10 20 30",
+            "city_code": "11001",
+            "amount_cop": 80000,
+        },
+    )
+    assert unattended.status_code == 400
+    assert "persona" in unattended.json()["detail"]
+    assert client.get("/api/v1/siigo", headers=account["headers"]).json()["invoices"] == []
+
     payload = {
         "order_id": order_id,
         "payment_confirmed": True,
+        "authorized": True,
         "identification": "10203040",
         "name": "Laura",
         "last_name": "Gomez",

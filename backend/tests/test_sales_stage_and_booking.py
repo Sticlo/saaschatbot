@@ -145,6 +145,8 @@ def test_booking_prompt_groups_slots_and_mentions_existing():
     assert "- Mié (2026-10-07): 09:00" in out
     assert "cada cita dura 60 min" in out
     assert "ya tiene cita: Mañana a las 15:00" in out
+    assert "move_slot" in out
+    assert "cancel_slot" in out
 
 
 def test_stage_rules():
@@ -454,6 +456,58 @@ def test_ai_books_a_free_slot_when_enabled(_sleep, mock_generate, mock_send):
     assert conv.interest_status == "interested"
     assert conv.mode == "auto"
     assert "agendé" in mock_send.call_args.kwargs["reply"].message
+
+
+@requires_db
+@patch("app.application.appointments.google_calendar_service.sync_appointment_calendar")
+@patch("app.application.ai.ai_service.send_reply_with_shortcut")
+@patch("app.application.ai.ai_service.generate_qualify_reply")
+@patch("app.application.ai.ai_service.time.sleep", return_value=None)
+def test_ai_moves_and_cancels_the_existing_appointment(_sleep, mock_generate, mock_send, mock_calendar):
+    from app.application.appointments.appointment_service import BOGOTA, create_appointment, parse_slot_to_datetimes
+    from app.domain.entities import Appointment, Message
+    from app.domain.entities.enums import MessageDirection, MessageSource
+    from app.infrastructure.persistence.database import SessionLocal
+
+    day = _tomorrow_iso()
+    with SessionLocal() as db:
+        tenant, conv, msg = _seed(
+            db, body="Pásala a las 11", profile_kwargs={"ai_booking_enabled": True}
+        )
+        starts, ends = parse_slot_to_datetimes(datetime.fromisoformat(day).date(), "10:00", "11:00")
+        create_appointment(
+            db,
+            tenant_id=tenant.id,
+            starts_at=starts,
+            ends_at=ends,
+            client_name="Laura",
+            conversation_id=conv.id,
+        )
+        db.commit()
+        mock_generate.return_value = AiGeneratedReply(
+            message="Listo, quedó mañana a las 11:00.",
+            move_slot=BookSlotRequest(date=day, start="11:00", end="12:00"),
+        )
+        assert _run(db, tenant, conv, msg) is True
+        row = db.query(Appointment).filter(Appointment.conversation_id == conv.id).one()
+        assert row.starts_at.astimezone(BOGOTA).strftime("%H:%M") == "11:00"
+        assert mock_calendar.call_args.kwargs.get("deleted") is not True
+
+        cancel_msg = Message(
+            tenant_id=tenant.id,
+            conversation_id=conv.id,
+            direction=MessageDirection.IN.value,
+            source=MessageSource.CONTACT.value,
+            body="Cancélala",
+            status="received",
+        )
+        db.add(cancel_msg)
+        db.commit()
+        db.refresh(cancel_msg)
+        mock_generate.return_value = AiGeneratedReply(message="Listo, cancelé la cita.", cancel_slot=True)
+        assert _run(db, tenant, conv, cancel_msg) is True
+        assert db.query(Appointment).filter(Appointment.conversation_id == conv.id).count() == 0
+        assert mock_calendar.call_args.kwargs.get("deleted") is True
 
 
 @requires_db

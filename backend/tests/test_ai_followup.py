@@ -198,3 +198,4 @@ def test_each_business_chooses_how_long_to_wait(client: TestClient):
         "followup_hours": 0
     }
     assert client.put("/api/v1/tenants/me/followup", json={"followup_hours": 3}, headers=headers).status_code == 422
+    assert client.put("/api/v1/tenants/me/followup", json={"followup_hours": 24}, headers=headers).status_code == 422
