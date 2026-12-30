@@ -21,30 +21,31 @@ PLAN_FEATURES = {
     "setup_fee_label": "Gratis en promoción",
 }
 
-# El UUID fijo sigue siendo el plan de los clientes actuales. No se publica.
+# El UUID fijo sigue siendo el plan de los clientes fundadores. No se publica.
 LEGACY_PLAN = {
     "id": DEFAULT_PLAN_ID,
-    "slug": "actual",
-    "name": "Plan actual",
-    "description": "Condiciones vigentes de las cuentas que ya usaban Omitel.",
+    "slug": "fundador",
+    "name": "Fundador",
+    "description": "Plan de los clientes fundadores. Funciones de Escala y 20.000 respuestas al mes.",
     "price_cop": 200_000,
     "price_usd_cents": 5_000,
-    "max_team_members": 5,
+    "max_team_members": 10,
     "sort_order": 90,
     "features": {
         **PLAN_FEATURES,
         "legacy": True,
-        "tier": "actual",
-        # Los 3 negocios actuales superan 400 respuestas en un día pico. 0 = sin tope diario.
+        "tier": "fundador",
+        # Los negocios fundadores superan 400 respuestas en un día pico. 0 = sin tope diario.
         "ai_daily_replies": 0,
         "ai_monthly_replies": 20_000,
         "google_calendar": True,
-        "shopify": False,
-        "siigo": False,
+        "shopify": True,
+        "siigo": True,
         "site_connection": True,
         "quotes": True,
     },
 }
+FOUNDER_SLUGS = {"fundador", "actual"}
 
 PUBLIC_PLANS: list[dict[str, Any]] = [
     {
@@ -140,7 +141,7 @@ def google_calendar_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
     plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
     if "google_calendar" in plan_features:
         return bool(plan_features["google_calendar"])
-    return (plan.slug if plan is not None else "") in {"pro", "escala", "actual"}
+    return (plan.slug if plan is not None else "") in {"pro", "escala", *FOUNDER_SLUGS}
 
 
 def site_connection_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
@@ -160,7 +161,7 @@ def site_connection_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
     plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
     if "site_connection" in plan_features:
         return bool(plan_features["site_connection"])
-    return (plan.slug if plan is not None else "") in {"pro", "escala", "actual"}
+    return (plan.slug if plan is not None else "") in {"pro", "escala", *FOUNDER_SLUGS}
 
 
 def quotes_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
@@ -180,7 +181,7 @@ def quotes_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
     plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
     if "quotes" in plan_features:
         return bool(plan_features["quotes"])
-    return (plan.slug if plan is not None else "") in {"pro", "escala", "actual"}
+    return (plan.slug if plan is not None else "") in {"pro", "escala", *FOUNDER_SLUGS}
 
 
 def shopify_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
@@ -200,7 +201,7 @@ def shopify_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
     plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
     if "shopify" in plan_features:
         return bool(plan_features["shopify"])
-    return (plan.slug if plan is not None else "") == "escala"
+    return (plan.slug if plan is not None else "") in {"escala", *FOUNDER_SLUGS}
 
 
 def siigo_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
@@ -220,7 +221,7 @@ def siigo_allowed(db: Session, tenant: Optional[Tenant]) -> bool:
     plan_features = plan.features if plan is not None and isinstance(plan.features, dict) else {}
     if "siigo" in plan_features:
         return bool(plan_features["siigo"])
-    return (plan.slug if plan is not None else "") == "escala"
+    return (plan.slug if plan is not None else "") in {"escala", *FOUNDER_SLUGS}
 
 
 def team_member_limit(db: Session, tenant: Optional[Tenant]) -> int:
@@ -241,9 +242,12 @@ def team_member_limit(db: Session, tenant: Optional[Tenant]) -> int:
 
 
 def get_plan_by_slug(db: Session, slug: str) -> Optional[Plan]:
+    clean = (slug or "").strip().lower()
+    if clean == "actual":
+        clean = "fundador"
     return (
         db.query(Plan)
-        .filter(Plan.slug == slug, Plan.is_active.is_(True))
+        .filter(Plan.slug == clean, Plan.is_active.is_(True))
         .first()
     )
 
@@ -269,7 +273,7 @@ def list_public_plans(db: Session) -> list[Plan]:
 
 
 def ensure_default_plan(db: Session) -> Plan:
-    """Idempotente: deja el plan actual de los clientes viejos y publica Básico, Pro y Escala."""
+    """Idempotente: deja Fundador oculto y publica Básico, Pro y Escala."""
     ensure_public_plans(db)
     return get_default_plan(db)
 
@@ -290,10 +294,10 @@ def _apply_plan_row(plan: Plan, row: dict[str, Any], *, public: bool) -> None:
 
 
 def ensure_public_plans(db: Session) -> list[Plan]:
-    """Renombra el plan viejo a `actual` y publica Básico, Pro y Escala."""
+    """Deja el plan oculto como Fundador y publica Básico, Pro y Escala."""
     legacy = db.query(Plan).filter(Plan.id == DEFAULT_PLAN_ID).first()
     if legacy is None:
-        legacy = db.query(Plan).filter(Plan.slug.in_(("pro", "actual"))).first()
+        legacy = db.query(Plan).filter(Plan.slug.in_(("pro", "actual", "fundador"))).first()
     if legacy is None:
         legacy = Plan(id=LEGACY_PLAN["id"], slug=LEGACY_PLAN["slug"])
         db.add(legacy)
@@ -321,8 +325,22 @@ def ensure_public_plans(db: Session) -> list[Plan]:
     return out
 
 
+def _assigned_founder_plan(db: Session, tenant_id) -> bool:
+    """Se queda en Fundador si la consola se lo asignó y no se lo quitó después."""
+    from app.domain.entities import AuditLog
+
+    row = (
+        db.query(AuditLog)
+        .filter(AuditLog.tenant_id == tenant_id, AuditLog.action == "platform.plan_changed")
+        .order_by(AuditLog.created_at.desc())
+        .first()
+    )
+    details = row.details if row is not None and isinstance(row.details, dict) else {}
+    return details.get("to") in {LEGACY_PLAN["name"], "Plan actual"}
+
+
 def _keep_legacy_clients_on_current_plan(db: Session, legacy: Plan) -> None:
-    """Solo los 3 correos acordados se quedan en el plan de $200.000.
+    """Los fundadores y las cuentas que elijas en la consola se quedan en Fundador.
 
     El resto de cuentas que estaban en el plan viejo pasan a Básico, con el
     cupo de Básico y el freno de créditos encendido.
@@ -341,7 +359,7 @@ def _keep_legacy_clients_on_current_plan(db: Session, legacy: Plan) -> None:
         .all()
     )
     for subscription, owner, tenant in rows:
-        if is_legacy_price_email(owner.email):
+        if is_legacy_price_email(owner.email) or _assigned_founder_plan(db, tenant.id):
             tenant.enforce_credits = True
             continue
         subscription.plan_id = basico.id

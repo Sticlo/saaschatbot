@@ -15,11 +15,7 @@ from app.application.billing.credit_service import (
     apply_paid_plan_quota,
     plan_reply_limit,
 )
-from app.application.billing.plan_price import (
-    is_legacy_plan,
-    is_legacy_price_email,
-    tenant_owner_email,
-)
+from app.application.billing.plan_price import is_legacy_plan
 from app.application.billing.plan_service import get_default_plan, get_plan_by_slug
 from app.application.billing.subscription_service import activate_paid_subscription, get_tenant_subscription
 from app.application.billing.tenant_service import log_audit
@@ -157,18 +153,16 @@ def _subscription_plan_for_order(
     plan = get_plan_by_slug(db, slug)
     if plan is None:
         raise PaymentOrderError("Plan no disponible.")
-    legacy = is_legacy_price_email(user.email) or is_legacy_price_email(tenant_owner_email(db, tenant.id))
     if (
-        legacy
-        and current is not None
+        current is not None
         and is_legacy_plan(current)
-        and (plan.slug or "") == "basico"
+        and (plan.slug or "") in {"basico", current.slug, "actual", "fundador"}
     ):
-        # Precios solo muestra los planes públicos: el cliente actual renueva el suyo.
+        # Precios solo muestra los planes públicos: quien ya tiene Fundador renueva el suyo.
         return current
     if plan.is_public:
         return plan
-    if legacy and current is not None and current.id == plan.id:
+    if current is not None and is_legacy_plan(current) and current.id == plan.id:
         return plan
     raise PaymentOrderError("Plan no disponible.")
 
@@ -347,16 +341,13 @@ def fulfill_payment_order(
         if plan is None:
             plan = get_default_plan(db)
 
-        from app.application.billing.plan_price import tenant_owner_email
-
-        legacy = is_legacy_price_email(tenant_owner_email(db, tenant.id)) and is_legacy_plan(plan)
         apply_paid_plan_quota(
             db,
             tenant=tenant,
             plan=plan,
             description=f"Activación {plan.name}",
             next_reset_at=now + timedelta(days=30),
-            legacy=legacy,
+            legacy=is_legacy_plan(plan),
         )
 
         if sub is not None:

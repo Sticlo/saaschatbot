@@ -13,6 +13,7 @@ from app.presentation.api import (
     availability,
     bait_templates,
     billing,
+    company_mail,
     conversations,
     orders,
     plans,
@@ -48,6 +49,7 @@ api_router.include_router(shopify.router)
 api_router.include_router(siigo.router)
 api_router.include_router(products.router)
 api_router.include_router(orders.router)
+api_router.include_router(company_mail.router)
 api_router.include_router(sales_documents.router)
 api_router.include_router(appointments.router)
 api_router.include_router(results.router)

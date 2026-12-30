@@ -74,13 +74,11 @@ def create_checkout(
     if subscription is None:
         raise CheckoutError("Suscripción no encontrada")
 
-    from app.application.billing.plan_price import is_legacy_plan, is_legacy_price_email, tenant_owner_email
+    from app.application.billing.plan_price import is_legacy_plan
 
-    owner_email = tenant_owner_email(db, tenant.id) or user.email
     legacy_renewal = (
         plan is not None
         and is_legacy_plan(plan)
-        and is_legacy_price_email(owner_email)
         and subscription.plan_id == plan.id
     )
     if plan is None or (not plan.is_public and not legacy_renewal):
@@ -198,7 +196,7 @@ def fulfill_checkout(
         period_end=period_end,
     )
     from app.application.billing.credit_service import apply_paid_plan_quota
-    from app.application.billing.plan_price import is_legacy_plan, is_legacy_price_email, tenant_owner_email
+    from app.application.billing.plan_price import is_legacy_plan
 
     apply_paid_plan_quota(
         db,
@@ -206,7 +204,7 @@ def fulfill_checkout(
         plan=plan,
         description=f"Activación {plan.name}",
         next_reset_at=now + timedelta(days=30),
-        legacy=is_legacy_price_email(tenant_owner_email(db, tenant.id)) and is_legacy_plan(plan),
+        legacy=is_legacy_plan(plan),
     )
 
     log_audit(

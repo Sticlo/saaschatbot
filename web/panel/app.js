@@ -41,6 +41,7 @@
     interestedCount: 0,
     onboarding: { alertCount: null, bookingEnabled: null, totalChats: 0 },
     subscription: null,
+    mail: null,
     syncInProgress: false,
     autoSyncRequested: false,
     syncWatchdog: null,
@@ -735,7 +736,9 @@
     state.subscription = null;
     state.panelMode = "chats";
     state.aiProfile = null;
+    tryAi.turns.forEach((t) => t.media?.url && URL.revokeObjectURL(t.media.url));
     tryAi.turns = [];
+    clearTryAiFile();
     renderTryAi();
     state.quickShortcuts = [];
     state.shortcutsDraft = [];
@@ -1954,8 +1957,7 @@
       el.classList.add("hidden");
       return;
     }
-    const title = String(conv.ad_headline || "").trim();
-    el.textContent = title ? `Llegó del anuncio «${title}»` : "Llegó de un anuncio de WhatsApp";
+    el.textContent = adCategoryLabel(conv);
     el.classList.remove("hidden");
   }
 
@@ -2123,14 +2125,24 @@
   function recalculateInterestedCount(rows) {
     const list = rows || state.conversations;
     state.interestedCount = list.filter((c) => getConversationInterest(c) === "interested").length;
+    state.paidCount = list.filter((c) => getConversationInterest(c) === "paid").length;
     if (rows) state.onboarding.totalChats = rows.length;
     updateInterestedBadge();
+    updatePaidBadge();
   }
 
   function updateInterestedBadge() {
     const badge = $("interested-count-badge");
     if (!badge) return;
     const n = state.interestedCount || 0;
+    badge.textContent = String(n);
+    badge.classList.toggle("hidden", n < 1);
+  }
+
+  function updatePaidBadge() {
+    const badge = $("paid-count-badge");
+    if (!badge) return;
+    const n = state.paidCount || 0;
     badge.textContent = String(n);
     badge.classList.toggle("hidden", n < 1);
   }
@@ -3078,51 +3090,24 @@
 
   function getConversationInterest(conv) {
     if (conv.interest_status === "interested") return "interested";
+    if (conv.interest_status === "paid") return "paid";
     if (conv.interest_status === "not_interested") return "not_interested";
     if (conv.status === "excluded") return "not_interested";
-    return null;
+    return "cold";
   }
 
   function matchesInterestTab(conv, tab) {
     if (tab === "all") return true;
     const interest = getConversationInterest(conv);
     if (tab === "interested") return interest === "interested";
+    if (tab === "paid") return interest === "paid";
     if (tab === "not_interested") return interest === "not_interested";
-    if (tab === "ads") return Boolean(conv.from_ad);
     return true;
   }
 
-  function updateAdsSummary(rows) {
-    const badge = $("ads-count-badge");
-    const summary = $("ads-summary");
-    const ads = (rows || []).filter((c) => c.from_ad);
-    if (badge) {
-      badge.textContent = String(ads.length);
-      badge.classList.toggle("hidden", ads.length < 1);
-    }
-    if (!summary) return;
-    if (state.chatListTab !== "ads") {
-      summary.classList.add("hidden");
-      summary.textContent = "";
-      return;
-    }
-    const interested = ads.filter((c) => getConversationInterest(c) === "interested").length;
-    const groups = new Map();
-    for (const chat of ads) {
-      const key = String(chat.ad_headline || "").trim() || "Anuncio sin título";
-      const current = groups.get(key) || { chats: 0, interested: 0 };
-      current.chats += 1;
-      if (getConversationInterest(chat) === "interested") current.interested += 1;
-      groups.set(key, current);
-    }
-    const lines = [...groups.entries()]
-      .sort((a, b) => b[1].chats - a[1].chats)
-      .slice(0, 4)
-      .map(([name, info]) => `${name}: ${info.chats} chat${info.chats === 1 ? "" : "s"}, ${info.interested} interesado${info.interested === 1 ? "" : "s"}`);
-    summary.textContent = ads.length
-      ? `${ads.length} chat${ads.length === 1 ? "" : "s"} de anuncios, ${interested} interesado${interested === 1 ? "" : "s"}. ${lines.join(". ")}. El gasto sigue en Meta.`
-      : "Cuando un cliente escriba desde un anuncio de WhatsApp, el chat aparece aquí. El gasto sigue en Meta.";
-    summary.classList.remove("hidden");
+  function adCategoryLabel(conv) {
+    const title = String(conv?.ad_headline || "").trim();
+    return title ? `Anuncio · ${title}` : "Anuncio";
   }
 
   // Un negocio grande tiene miles de chats: bajar la lista entera en cada mensaje tumbaba la API.
@@ -3149,13 +3134,24 @@
   function setChatListTab(tab) {
     state.chatListTab = tab;
     $("tab-chats-interested").classList.toggle("active", tab === "interested");
+    $("tab-chats-paid")?.classList.toggle("active", tab === "paid");
     $("tab-chats-not-interested").classList.toggle("active", tab === "not_interested");
-    $("tab-chats-ads")?.classList.toggle("active", tab === "ads");
     $("tab-chats-all").classList.toggle("active", tab === "all");
-    updateAdsSummary(state.convCache || state.conversations);
   }
 
   function upsertConversation(conv) {
+    if (state.convCache) {
+      const cacheIdx = state.convCache.findIndex((c) => c.id === conv.id);
+      if (cacheIdx >= 0) {
+        const prev = state.convCache[cacheIdx];
+        state.convCache[cacheIdx] = {
+          ...prev,
+          ...conv,
+          last_message_preview: conv.last_message_preview || prev.last_message_preview,
+        };
+      } else state.convCache.push(conv);
+      recalculateInterestedCount(state.convCache);
+    }
     const belongsHere = matchesInterestTab(conv, state.chatListTab);
     const idx = state.conversations.findIndex((c) => c.id === conv.id);
     if (!belongsHere) {
@@ -3170,8 +3166,14 @@
       }
       return;
     }
-    if (idx >= 0) state.conversations[idx] = { ...state.conversations[idx], ...conv };
-    else state.conversations.push(conv);
+    if (idx >= 0) {
+      const prev = state.conversations[idx];
+      state.conversations[idx] = {
+        ...prev,
+        ...conv,
+        last_message_preview: conv.last_message_preview || prev.last_message_preview,
+      };
+    } else state.conversations.push(conv);
     state.conversations = sortConversations(state.conversations);
     renderConversationList();
     refreshActiveChatHeader(conv);
@@ -3220,8 +3222,8 @@
       interested: state.tenant?.ai_global_enabled || !state.tenant
         ? ["Aún no hay interesados", "Cuando alguien pregunte precios o quiera comprar, la IA lo marca y aparece aquí."]
         : ["Aún no hay interesados", "Tu IA está apagada. Cuando la enciendas, marcará aquí a quien pregunte precios o quiera comprar."],
-      not_interested: ["Nadie descartado", "Aquí quedan los contactos que dijeron que no o que solo saludaron."],
-      ads: ["Aún no llegan chats de anuncios", "Cuando alguien escriba desde un anuncio de WhatsApp, el chat aparece aquí con el nombre del anuncio."],
+      paid: ["Nadie ha pagado todavía", "Cuando un pedido queda pagado, el chat pasa aquí. Si vuelve a cotizar, regresa a Interesados."],
+      not_interested: ["Nadie descartado", "Aquí quedan los contactos que dijeron que no."],
       all: state.wa.status === "connected"
         ? ["Todo tranquilo por ahora", "Cuando te escriba un cliente, el chat aparece aquí y tu IA le responde."]
         : ["Tus chats aparecerán aquí", "Conecta tu WhatsApp y verás cada conversación con tus clientes."],
@@ -3268,9 +3270,12 @@
       li.tabIndex = 0;
       li.setAttribute("role", "button");
       const tags = [];
-      if (c.interest_status === "interested") tags.push('<span class="interest-tag interested">interesado</span>');
-      else if (c.interest_status === "not_interested") tags.push('<span class="interest-tag not">no interesado</span>');
-      if (c.from_ad) tags.push('<span class="ad-tag">anuncio</span>');
+      const stage = getConversationInterest(c);
+      if (stage === "interested") tags.push('<span class="interest-tag interested">interesado</span>');
+      else if (stage === "paid") tags.push('<span class="interest-tag paid">pagó</span>');
+      else if (stage === "not_interested") tags.push('<span class="interest-tag not">no interesado</span>');
+      else tags.push('<span class="interest-tag cold">frío</span>');
+      if (c.from_ad) tags.push(`<span class="ad-tag" title="${escapeHtml(adCategoryLabel(c))}">Anuncio</span>`);
       if (c.imported_legacy && !c.bait_sent) tags.push('<span class="personal-tag">personal</span>');
       if (c.mode === "manual") tags.push('<span class="mode-tag">manual</span>');
       if (c.ai_active && aiAllowedInChat(c)) tags.push('<span class="ai-tag">IA</span>');
@@ -5438,7 +5443,9 @@
     }
   }
 
-  const tryAi = { turns: [], busy: false };
+  const tryAi = { turns: [], busy: false, file: null, previewUrl: "", kind: "" };
+  const tryAiVoice = { rec: null, stream: null, chunks: [], startedAt: 0, timer: null, send: false };
+  const TRY_AI_VOICE_MAX_MS = 5 * 60 * 1000;
 
   function tryAiAttachmentHtml(a) {
     if (!a) return "";
@@ -5449,7 +5456,79 @@
 
   function tryAiTurnText(t) {
     const flowTexts = (t.flow || []).filter((step) => step.type === "text").map((step) => step.text);
-    return [...flowTexts, t.text].filter(Boolean).join("\n").slice(0, 1000);
+    return [...flowTexts, t.heard || t.text].filter(Boolean).join("\n").slice(0, 1000);
+  }
+
+  function tryAiClientHtml(t) {
+    const media = t.media;
+    let body = "";
+    if (media?.kind === "image" && media.url) body += `<img class="try-ai-client-photo" src="${escapeHtml(media.url)}" alt="" />`;
+    else if (media?.kind === "video" && media.url) body += `<video class="try-ai-client-video" src="${escapeHtml(media.url)}" controls playsinline></video>`;
+    else if (media?.kind === "audio" && media.url) body += `<audio class="try-ai-client-audio" src="${escapeHtml(media.url)}" controls></audio>`;
+    else if (media) body += `<span class="try-ai-client-file">📄 ${escapeHtml(media.name || "Archivo")}</span>`;
+    const caption = t.caption || (!media ? t.text : "");
+    if (caption) body += `<span>${escapeHtml(caption)}</span>`;
+    return `<div class="msg out try-ai-msg try-ai-client">${body}</div>`;
+  }
+
+  function syncTryAiComposer() {
+    const form = $("try-ai-form");
+    const hasContent = Boolean($("try-ai-input")?.value.trim() || tryAi.file);
+    form?.classList.toggle("has-content", hasContent || !canRecordVoice);
+    $("try-ai-send").disabled = tryAi.busy;
+  }
+
+  function clearTryAiFile() {
+    if (tryAi.previewUrl) URL.revokeObjectURL(tryAi.previewUrl);
+    tryAi.file = null;
+    tryAi.previewUrl = "";
+    tryAi.kind = "";
+    ["try-ai-gallery", "try-ai-camera-input", "try-ai-file"].forEach((id) => {
+      if ($(id)) $(id).value = "";
+    });
+    renderTryAiAttachment();
+    syncTryAiComposer();
+  }
+
+  function tryAiKind(file) {
+    const type = (file.type || "").toLowerCase();
+    const name = (file.name || "").toLowerCase();
+    if (type.startsWith("image/") || /\.(jpe?g|png|webp|heic)$/.test(name)) return "image";
+    if (type.startsWith("audio/") || /\.(mp3|m4a|ogg|aac)$/.test(name)) return "audio";
+    if (type.startsWith("video/") || /\.(mp4|mov|webm)$/.test(name)) return "video";
+    if (name.endsWith(".webm")) return "audio";
+    return "document";
+  }
+
+  function setTryAiFile(file) {
+    if (!file) return;
+    clearTryAiFile();
+    tryAi.file = file;
+    tryAi.kind = tryAiKind(file);
+    tryAi.previewUrl = URL.createObjectURL(file);
+    renderTryAiAttachment();
+    syncTryAiComposer();
+    $("try-ai-input")?.focus({ preventScroll: true });
+  }
+
+  function renderTryAiAttachment() {
+    const box = $("try-ai-attachment");
+    if (!box) return;
+    const img = $("try-ai-attachment-img");
+    const video = $("try-ai-attachment-video");
+    const name = $("try-ai-attachment-name");
+    box.classList.toggle("hidden", !tryAi.file);
+    img.hidden = tryAi.kind !== "image";
+    video.hidden = tryAi.kind !== "video";
+    if (tryAi.kind === "image") img.src = tryAi.previewUrl;
+    else img.removeAttribute("src");
+    if (tryAi.kind === "video") video.src = tryAi.previewUrl;
+    else video.removeAttribute("src");
+    name.textContent = tryAi.file
+      ? tryAi.kind === "audio"
+        ? "Nota de voz lista"
+        : tryAi.file.name || "Archivo listo"
+      : "";
   }
 
   function renderTryAi() {
@@ -5457,7 +5536,7 @@
     box.innerHTML =
       tryAi.turns
         .map((t) => {
-          if (t.from === "client") return `<div class="msg out try-ai-msg">${escapeHtml(t.text)}</div>`;
+          if (t.from === "client") return tryAiClientHtml(t);
           const photos = (t.photos || []).map((u) => `<img src="${escapeHtml(u)}" alt="" loading="lazy" />`).join("");
           return (
             (t.flow || []).map(tryAiAttachmentHtml).join("") +
@@ -5471,12 +5550,27 @@
     box.classList.toggle("hidden", !box.innerHTML);
     box.scrollTop = box.scrollHeight;
     $("try-ai-reset").classList.toggle("hidden", !tryAi.turns.length || tryAi.busy);
-    $("try-ai-send").disabled = tryAi.busy;
+    syncTryAiComposer();
+  }
+
+  function rememberTryAiReply(res) {
+    tryAi.turns.push({
+      from: "ai",
+      text: res.reply,
+      photos: res.photos,
+      attachment: res.attachment,
+      notes: res.notes,
+      flow: res.flow,
+      flowId: res.flow_id,
+    });
+    if ((state.aiProfile?.tips || []).some((t) => t.key === "try")) refreshReadinessSoon();
   }
 
   async function sendTryAi(raw) {
     const text = (raw || "").trim();
-    if (!text || tryAi.busy) return;
+    if (tryAi.busy) return;
+    if (tryAi.file) return sendTryAiMedia(text);
+    if (!text) return;
     const input = $("try-ai-input");
     tryAi.turns.push({ from: "client", text });
     tryAi.busy = true;
@@ -5496,16 +5590,7 @@
         },
         60000
       );
-      tryAi.turns.push({
-        from: "ai",
-        text: res.reply,
-        photos: res.photos,
-        attachment: res.attachment,
-        notes: res.notes,
-        flow: res.flow,
-        flowId: res.flow_id,
-      });
-      if ((state.aiProfile?.tips || []).some((t) => t.key === "try")) refreshReadinessSoon();
+      rememberTryAiReply(res);
     } catch (err) {
       tryAi.turns.pop();
       input.value = text;
@@ -5515,6 +5600,115 @@
       renderTryAi();
       input.focus({ preventScroll: true });
     }
+  }
+
+  async function sendTryAiMedia(caption) {
+    const file = tryAi.file;
+    if (!file || tryAi.busy) return;
+    const input = $("try-ai-input");
+    const preview = tryAi.previewUrl;
+    const kind = tryAi.kind;
+    const prior = tryAi.turns.slice(-19).map((t) => ({ from: t.from, text: tryAiTurnText(t) }));
+    tryAi.turns.push({
+      from: "client",
+      text: caption,
+      caption,
+      media: { kind, url: preview, name: file.name || "Archivo" },
+    });
+    tryAi.file = null;
+    tryAi.previewUrl = "";
+    tryAi.kind = "";
+    tryAi.busy = true;
+    input.value = "";
+    $("try-ai-status").textContent = kind === "audio" ? "Escuchando…" : "Leyendo…";
+    renderTryAiAttachment();
+    renderTryAi();
+    const body = new FormData();
+    body.append("file", file, file.name || "archivo");
+    body.append("caption", caption || "");
+    body.append("kind", kind || "");
+    body.append("turns", JSON.stringify(prior));
+    body.append("sent_flows", JSON.stringify(tryAi.turns.map((t) => t.flowId).filter(Boolean).slice(0, 20)));
+    body.append(
+      "sent_files",
+      JSON.stringify([...new Set(tryAi.turns.flatMap((t) => [t.attachment, ...(t.flow || [])]).map((a) => a?.id).filter(Boolean))].slice(0, 40))
+    );
+    try {
+      const res = await api("/outbound/try-ai/media", { method: "POST", body }, 120000);
+      const clientTurn = tryAi.turns[tryAi.turns.length - 1];
+      if (clientTurn?.from === "client") clientTurn.heard = res.heard || caption;
+      rememberTryAiReply(res);
+      $("try-ai-status").textContent = "";
+    } catch (err) {
+      const failed = tryAi.turns.pop();
+      if (failed?.media?.url) URL.revokeObjectURL(failed.media.url);
+      tryAi.file = file;
+      tryAi.previewUrl = preview;
+      tryAi.kind = kind;
+      input.value = caption || "";
+      renderTryAiAttachment();
+      $("try-ai-status").textContent = err.message || "No se pudo leer el archivo. Intenta otra vez.";
+    } finally {
+      tryAi.busy = false;
+      renderTryAi();
+      input.focus({ preventScroll: true });
+    }
+  }
+
+  function setTryAiVoiceUi(recording) {
+    $("try-ai-form")?.classList.toggle("is-recording", recording);
+    $("try-ai-voice")?.classList.toggle("hidden", !recording);
+  }
+
+  async function startTryAiVoice() {
+    if (tryAi.busy || tryAiVoice.rec) return;
+    if (!canRecordVoice) {
+      $("try-ai-status").textContent = "Este navegador no puede grabar audio. Sube un archivo de voz.";
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      $("try-ai-status").textContent = "Permite el micrófono para grabar una nota de voz.";
+      return;
+    }
+    const mimeType = voiceMimeType();
+    const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    Object.assign(tryAiVoice, { rec, stream, chunks: [], startedAt: Date.now(), send: false });
+    rec.ondataavailable = (e) => e.data?.size && tryAiVoice.chunks.push(e.data);
+    rec.onstop = () => finishTryAiVoice(rec.mimeType || mimeType || "audio/webm");
+    rec.start(250);
+    $("try-ai-voice-time").textContent = "0:00";
+    tryAiVoice.timer = setInterval(() => {
+      const elapsed = Date.now() - tryAiVoice.startedAt;
+      $("try-ai-voice-time").textContent = formatDuration(elapsed);
+      if (elapsed >= TRY_AI_VOICE_MAX_MS) stopTryAiVoice(true);
+    }, 250);
+    setTryAiVoiceUi(true);
+  }
+
+  function stopTryAiVoice(send) {
+    if (!tryAiVoice.rec) return;
+    tryAiVoice.send = send;
+    clearInterval(tryAiVoice.timer);
+    if (tryAiVoice.rec.state !== "inactive") tryAiVoice.rec.stop();
+    setTryAiVoiceUi(false);
+  }
+
+  function finishTryAiVoice(mimetype) {
+    const { stream, chunks, send, startedAt } = tryAiVoice;
+    stream?.getTracks().forEach((t) => t.stop());
+    Object.assign(tryAiVoice, { rec: null, stream: null, chunks: [] });
+    if (!send) return;
+    if (Date.now() - startedAt < 900) {
+      $("try-ai-status").textContent = "La nota quedó muy corta. Graba otra vez.";
+      return;
+    }
+    const blob = new Blob(chunks, { type: mimetype });
+    const ext = mimetype.includes("mp4") ? "m4a" : mimetype.includes("ogg") ? "ogg" : "webm";
+    setTryAiFile(new File([blob], `nota.${ext}`, { type: mimetype }));
+    sendTryAiMedia("");
   }
 
   function renderReadyBanner() {
@@ -6558,12 +6752,14 @@
       }
       state.siigo = await api("/siigo").catch(() => state.siigo);
       state.sheets = await api("/orders/sheets").catch(() => state.sheets);
+      state.mail = await api("/mail").catch(() => state.mail);
     } catch {
       state.orders = state.orders || [];
     }
     renderOrders();
     renderSiigo();
     renderSheets();
+    renderMail();
   }
 
   function setOrdersStatus(text) {
@@ -6600,13 +6796,17 @@
     const sheetBtn = state.canWrite && paid
       ? `<button type="button" class="btn ghost small" data-order-sheet="${o.id}">${o.invoice_done ? "Ver ficha" : "Datos para facturar"}</button>`
       : "";
+    const mailReady = !!state.mail?.connected && (state.mail?.recipients || []).length > 0;
+    const mailBtn = state.canWrite && paid && mailReady && !o.mail_notice_sent_at
+      ? `<button type="button" class="btn ghost small" data-order-mail="${o.id}">Avisar por correo</button>`
+      : "";
     let actions = chat;
     if (state.canWrite && o.status === "ready") {
-      actions = `<button type="button" class="btn primary small" data-order-dispatch="${o.id}">Marcar despachado</button>${receipt}${sheetBtn}${invoiceBtn}${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
+      actions = `<button type="button" class="btn primary small" data-order-dispatch="${o.id}">Marcar despachado</button>${mailBtn}${receipt}${sheetBtn}${invoiceBtn}${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
     } else if (state.canWrite && o.status === "pending") {
       actions = `<button type="button" class="btn ghost small" data-order-paid="${o.id}">Ya pagó</button>${chat}<button type="button" class="btn ghost small" data-order-cancel="${o.id}">Cancelar</button>`;
-    } else if (receipt || sheetBtn || invoiceBtn) {
-      actions = `${receipt}${sheetBtn}${invoiceBtn}${chat}`;
+    } else if (receipt || sheetBtn || invoiceBtn || mailBtn) {
+      actions = `${mailBtn}${receipt}${sheetBtn}${invoiceBtn}${chat}`;
     }
     const stampClass = invoice?.stamp_status === "Accepted" ? " is-ok" : invoice?.stamp_status === "Rejected" ? " is-bad" : "";
     const stamp = invoice
@@ -6618,6 +6818,9 @@
           : o.invoice_requested
             ? `<p class="order-stamp">Pidió factura. Queda lista cuando confirmes el pago.</p>`
             : "";
+    const mailStamp = o.mail_notice_sent_at
+      ? `<p class="order-stamp is-ok">El equipo ya recibió el aviso por correo.</p>`
+      : "";
     return `
       <article class="order-card${o.status === "cancelled" ? " is-cancelled" : ""}" data-order-id="${o.id}">
         <header class="order-head">
@@ -6627,6 +6830,7 @@
         <p class="order-who">${escapeHtml(who)}${o.contact_phone && o.contact_phone !== who ? ` · ${escapeHtml(o.contact_phone)}` : ""} ${proof}</p>
         ${rows ? `<dl class="order-details">${rows}</dl>` : ""}
         ${stamp}
+        ${mailStamp}
         <div class="order-dispatch hidden">
           <input type="text" maxlength="120" placeholder="Número de guía (opcional)" />
           <label><input type="checkbox" checked /> Avisarle al cliente por WhatsApp</label>
@@ -6680,6 +6884,17 @@
       sheets?.last_error || (sheets && !sheets.connected) ? "todo" : pendingSheet ? "count" : "",
       pendingSheet,
     );
+    const mail = state.mail;
+    const mailSub = !mail
+      ? "Aviso cuando se cierra una venta"
+      : mail.last_error
+        ? "Hay que revisarlo"
+        : mail.connected
+          ? mail.mode === "ai"
+            ? "La IA avisa al cerrar"
+            : "Una persona avisa"
+          : "Sin conectar";
+    setSplitRow(panel, "mail", mailSub, mail?.last_error || (mail && !mail.connected) ? "todo" : "");
     pickOrdersPane();
     const badge = $("orders-badge");
     badge.textContent = String(groups.ready.length);
@@ -6773,6 +6988,8 @@
       });
     } else if (btn.dataset.orderPaid) {
       updateOrder(btn.dataset.orderPaid, { status: "ready" });
+    } else if (btn.dataset.orderMail) {
+      sendOrderMail(btn.dataset.orderMail);
     } else if (btn.dataset.orderReceipt) {
       issueOrderReceipt(btn.dataset.orderReceipt);
     } else if (btn.dataset.orderInvoice) {
@@ -6911,6 +7128,152 @@
     } else {
       open.removeAttribute("href");
       open.classList.add("hidden");
+    }
+  }
+
+  function mailRecipients() {
+    return ($("mail-recipients")?.value || "")
+      .split(/[\n,;]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  function mailMode() {
+    return document.querySelector('input[name="mail-mode"]:checked')?.value || "manual";
+  }
+
+  function syncMailProvider() {
+    const other = $("mail-provider")?.value === "other";
+    $("mail-other-fields")?.classList.toggle("hidden", !other);
+    const note = $("mail-provider-note");
+    if (!note) return;
+    const provider = $("mail-provider")?.value;
+    note.textContent = provider === "microsoft"
+      ? "En 365 usa la clave de la cuenta o una clave de aplicación. Si el administrador apagó el envío SMTP, tiene que activarlo."
+      : provider === "google"
+        ? "En Google usa una clave de aplicación, no la clave normal de la cuenta."
+        : provider === "zoho"
+          ? "En Zoho usa la clave de la cuenta o una clave de aplicación."
+          : "Escribe el servidor que te dio tu proveedor. El puerto suele ser 587.";
+  }
+
+  function renderMail() {
+    const conn = state.mail;
+    const owner = !!state.canManageGlobal;
+    const connected = !!conn?.connected;
+    $("mail-connect-form")?.classList.toggle("hidden", !owner || connected);
+    $("mail-connected")?.classList.toggle("hidden", !connected);
+    $("mail-disconnect")?.classList.toggle("hidden", !owner);
+    $("mail-save-btn")?.classList.toggle("hidden", !owner);
+    $("mail-test-btn")?.classList.toggle("hidden", !owner || !connected);
+    $("mail-agent-note")?.classList.toggle("hidden", owner);
+    $("mail-recipients")?.toggleAttribute("disabled", !owner);
+    document.querySelectorAll('input[name="mail-mode"]').forEach((input) => {
+      input.disabled = !owner;
+    });
+    if (conn) {
+      if ($("mail-provider") && conn.provider) $("mail-provider").value = conn.provider;
+      if ($("mail-from") && conn.from_email && !connected) $("mail-from").value = conn.from_email;
+      if ($("mail-recipients") && document.activeElement !== $("mail-recipients")) {
+        $("mail-recipients").value = (conn.recipients || []).join("\n");
+      }
+      const mode = conn.mode === "ai" ? "ai" : "manual";
+      const radio = document.querySelector(`input[name="mail-mode"][value="${mode}"]`);
+      if (radio) radio.checked = true;
+      if ($("mail-connected-name")) $("mail-connected-name").textContent = conn.from_email || "Correo de la empresa";
+    }
+    const error = $("mail-error");
+    if (error) {
+      error.textContent = conn?.last_error || "";
+      error.classList.toggle("hidden", !conn?.last_error);
+    }
+    syncMailProvider();
+  }
+
+  async function saveMailSettings() {
+    const status = $("mail-status");
+    status.textContent = "Guardando…";
+    try {
+      state.mail = await api("/mail", {
+        method: "PUT",
+        body: JSON.stringify({ mode: mailMode(), recipients: mailRecipients() }),
+      });
+      renderMail();
+      renderOrders();
+      status.textContent = "Guardado.";
+      return true;
+    } catch (err) {
+      status.textContent = err.message || "No se pudo guardar.";
+      return false;
+    }
+  }
+
+  async function connectMail() {
+    const status = $("mail-status");
+    const btn = $("mail-connect-btn");
+    status.textContent = "Conectando…";
+    if (btn) btn.disabled = true;
+    try {
+      if (!(await saveMailSettings())) return;
+      status.textContent = "Conectando…";
+      state.mail = await api("/mail/connect", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: $("mail-provider").value,
+          from_email: $("mail-from").value.trim(),
+          password: $("mail-password").value,
+          host: $("mail-host")?.value.trim() || "",
+          port: Number($("mail-port")?.value || 587),
+        }),
+      }, 20000);
+      if ($("mail-password")) $("mail-password").value = "";
+      renderMail();
+      renderOrders();
+      status.textContent = "Correo conectado.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo conectar el correo.";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function disconnectMail() {
+    const status = $("mail-status");
+    try {
+      state.mail = await api("/mail", { method: "DELETE" });
+      renderMail();
+      renderOrders();
+      status.textContent = "Correo desconectado.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo desconectar.";
+    }
+  }
+
+  async function testMail() {
+    const status = $("mail-status");
+    status.textContent = "Enviando la prueba…";
+    try {
+      state.mail = await api("/mail/test", { method: "POST" }, 20000);
+      renderMail();
+      status.textContent = "Prueba enviada. Revisa el correo del equipo.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo enviar la prueba.";
+      state.mail = await api("/mail").catch(() => state.mail);
+      renderMail();
+    }
+  }
+
+  async function sendOrderMail(orderId) {
+    setOrdersStatus("Enviando el aviso…");
+    try {
+      const saved = await api(`/mail/orders/${orderId}`, { method: "POST" }, 20000);
+      state.orders = (state.orders || []).map((o) => (o.id === saved.id ? saved : o));
+      renderOrders();
+      setOrdersStatus("El equipo ya recibió el aviso.");
+    } catch (err) {
+      setOrdersStatus(err.message || "No se pudo enviar el correo.");
+      state.mail = await api("/mail").catch(() => state.mail);
+      renderMail();
     }
   }
 
@@ -7286,15 +7649,15 @@
     const products = (state.products || []).filter((p) => p.price_cop);
     const options = products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
     return `<div class="quote-line">
-      <label class="quote-line-name">Producto o servicio
+      <label class="quote-line-name">Producto
         <input type="text" class="quote-line-name-input" maxlength="120" value="${escapeHtml(line.name || "")}" placeholder="Lo que cotizas" />
-        ${options ? `<select class="quote-line-product"><option value="">Del inventario</option>${options}</select>` : ""}
+        ${options ? `<button type="button" class="quote-line-from-stock">Elegir del inventario</button><select class="quote-line-product hidden"><option value="">Del inventario</option>${options}</select>` : ""}
       </label>
       <label>Cant.
         <input type="number" class="quote-line-qty" min="1" max="9999" value="${Number(line.qty || 1)}" />
       </label>
       <label>Precio
-        <input type="number" class="quote-line-price" min="0" step="1" value="${Number(line.unit_price_cop || 0)}" />
+        <input type="number" class="quote-line-price" min="0" step="1" value="${Number(line.unit_price_cop || 0) || ""}" placeholder="0" />
       </label>
       <button type="button" class="btn ghost small quote-line-remove">Quitar</button>
     </div>`;
@@ -7331,11 +7694,55 @@
     return rows.filter((line) => line.name || line.unit_price_cop);
   }
 
+  function quoteProfiles() {
+    return state.salesDocs?.profiles || [];
+  }
+
+  function selectedQuoteProfile() {
+    const id = state.quoteProfileId || "";
+    return quoteProfiles().find((profile) => profile.id === id) || quoteProfiles()[0] || null;
+  }
+
+  function quoteFieldValue(key) {
+    const input = document.querySelector(`#quote-form [data-quote-field="${key}"]`);
+    return input ? input.value.trim() : "";
+  }
+
+  function readQuoteFields() {
+    const fields = {};
+    document.querySelectorAll("#quote-form [data-quote-field]").forEach((input) => {
+      const value = input.value.trim();
+      if (value) fields[input.dataset.quoteField] = value;
+    });
+    return fields;
+  }
+
+  function quoteDisplayName() {
+    const fields = readQuoteFields();
+    return fields.razon_social || fields.nombre || $("quote-client")?.value.trim() || Object.values(fields)[0] || "";
+  }
+
+  function quoteAttachmentsPayload() {
+    return (state.quoteAttachments || []).map((file) => ({
+      id: file.id || null,
+      message_id: file.id ? null : (file.message_id || null),
+      file_id: file.id ? null : (file.file_id || null),
+      label: file.label,
+      filename: file.filename || "",
+    }));
+  }
+
   function quotePayload() {
+    const fields = readQuoteFields();
+    const name = quoteDisplayName();
+    if ($("quote-client")) $("quote-client").value = name;
     return {
-      client_name: $("quote-client").value.trim(),
+      client_name: name,
       client_phone: $("quote-phone").value.trim(),
       conversation_id: $("quote-chat").value || null,
+      profile_id: selectedQuoteProfile()?.id || null,
+      client_fields: fields,
+      attachments: quoteAttachmentsPayload(),
       valid_days: Number($("quote-days").value || 8),
       notes: $("quote-notes").value.trim(),
       items: readQuoteLines(),
@@ -7358,13 +7765,305 @@
 
   function resetQuoteForm() {
     state.quoteDraft = null;
+    state.quoteAttachments = [];
+    state.quoteMaterials = null;
     $("quote-form").reset();
     $("quote-days").value = "8";
-    $("quote-lines").innerHTML = quoteLineHtml();
     fillQuoteChats();
+    applyQuoteProfile(selectedQuoteProfile(), { resetLines: true });
     $("quote-form-status").textContent = "";
+    $("quote-file-status").textContent = "";
     refreshQuoteTotal();
     syncQuoteDraftUi();
+  }
+
+  function renderQuoteProfilePick() {
+    const box = $("quote-profile-pick");
+    if (!box) return;
+    const profiles = quoteProfiles();
+    const current = selectedQuoteProfile();
+    if (current) state.quoteProfileId = current.id;
+    const many = profiles.length > 1;
+    box.classList.toggle("hidden", !many);
+    $("quote-profile-label")?.classList.toggle("hidden", !many);
+    box.innerHTML = many ? profiles.map((profile) => `
+      <label class="quote-profile-card${profile.id === state.quoteProfileId ? " is-on" : ""}" title="${escapeHtml(quoteProfileSummary(profile))}">
+        <input type="radio" name="quote-profile" value="${profile.id}" ${profile.id === state.quoteProfileId ? "checked" : ""} />
+        <strong>${escapeHtml(profile.name)}</strong>
+        <span>${escapeHtml(quoteProfileSummary(profile))}</span>
+      </label>`).join("") : "";
+  }
+
+  function quoteProfileNeedsDocs(profile) {
+    return (profile?.fields || []).some((field) => field.kind === "document");
+  }
+
+  function placeQuoteChat(show, inDocs) {
+    const block = $("quote-chat-block");
+    const slot = inDocs ? $("quote-chat-slot") : $("quote-more-slot");
+    if (!block || !slot) return;
+    if (block.parentElement !== slot) slot.appendChild(block);
+    const picked = Boolean($("quote-chat")?.value);
+    const open = show && (!inDocs || picked || state.quoteChatOpen);
+    block.classList.toggle("hidden", !open);
+    $("quote-chat-toggle")?.classList.toggle("hidden", !show || !inDocs || open);
+    const hint = $("quote-chat-hint");
+    if (hint) {
+      hint.textContent = inDocs
+        ? "Si ya mandó los documentos, elige el chat y márcalos."
+        : "Opcional. Si el chat ya tiene el nombre, se llena solo.";
+    }
+  }
+
+  function renderQuoteDocNeed() {
+    const box = $("quote-docs-need");
+    if (!box) return;
+    const docs = (selectedQuoteProfile()?.fields || []).filter((field) => field.kind === "document");
+    const labels = new Set((state.quoteAttachments || []).map((file) => String(file.label || "").trim().toLowerCase()));
+    box.innerHTML = docs.map((field) => {
+      const ready = labels.has(String(field.label || "").toLowerCase()) || labels.has(String(field.key || "").toLowerCase());
+      return `<span class="quote-doc-chip${ready ? " is-ready" : ""}">${escapeHtml(field.label)}${ready ? " · listo" : " · falta"}</span>`;
+    }).join("");
+  }
+
+  function quoteProfileSummary(profile) {
+    const docs = (profile.fields || []).filter((field) => field.kind === "document").map((field) => field.label);
+    if (profile.pricing === "table") return docs.length ? `Tabla de precios · pide ${docs.join(" y ")}` : "Tabla de precios guardada";
+    return docs.length ? `Pide ${docs.join(" y ")}` : "Precios del inventario";
+  }
+
+  function applyQuoteProfile(profile, { resetLines = false, keepNotes = false } = {}) {
+    if (!profile) {
+      $("quote-form").dataset.pricing = "inventory";
+      renderQuoteTablePicks(null);
+      $("quote-fields").innerHTML = `<label class="ai-field">Cliente
+        <input type="text" data-quote-field="nombre" maxlength="255" placeholder="Nombre del cliente" />
+      </label>`;
+      if ($("quote-optional-fields")) $("quote-optional-fields").innerHTML = "";
+      if (resetLines) $("quote-lines").innerHTML = quoteLineHtml();
+      $("quote-files-box")?.classList.add("hidden");
+      placeQuoteChat(false, false);
+      renderQuoteFiles();
+      return;
+    }
+    state.quoteProfileId = profile.id;
+    renderQuoteProfilePick();
+    const textFields = (profile.fields || []).filter((field) => field.kind === "text");
+    const fieldHtml = (field) => `
+      <label class="ai-field">${escapeHtml(field.label)}${field.required ? "" : " · opcional"}
+        <input type="text" data-quote-field="${escapeHtml(field.key)}" maxlength="255" placeholder="${escapeHtml(field.label)}" ${field.required ? "required" : ""} />
+      </label>`;
+    $("quote-fields").innerHTML = textFields.filter((field) => field.required).map(fieldHtml).join("")
+      || `<label class="ai-field">Cliente
+        <input type="text" data-quote-field="nombre" maxlength="255" placeholder="Nombre del cliente" />
+      </label>`;
+    if ($("quote-optional-fields")) $("quote-optional-fields").innerHTML = textFields.filter((field) => !field.required).map(fieldHtml).join("");
+    const needsDocs = quoteProfileNeedsDocs(profile);
+    $("quote-files-box").classList.toggle("hidden", !needsDocs);
+    if (resetLines) state.quoteChatOpen = false;
+    placeQuoteChat(Boolean(profile.use_chat), needsDocs);
+    if (!keepNotes && profile.notes) $("quote-notes").value = profile.notes;
+    $("quote-form").dataset.pricing = profile.pricing || "inventory";
+    renderQuoteTablePicks(profile);
+    if (resetLines) $("quote-lines").innerHTML = quoteLineHtml();
+    fillSuggestedQuoteFields();
+    renderQuoteFiles();
+    refreshQuoteTotal();
+  }
+
+  function renderQuoteTablePicks(profile) {
+    const box = $("quote-table-picks");
+    if (!box) return;
+    const lines = profile?.pricing === "table" ? (profile.price_lines || []) : [];
+    box.classList.toggle("hidden", !lines.length);
+    box.innerHTML = lines.length
+      ? `<p class="muted small">Toca un precio de tu tabla.</p>${lines.map((line, index) => `
+        <button type="button" class="quote-table-pick" data-quote-pick="${index}">${escapeHtml(line.name)} · ${escapeHtml(quoteMoney(line.unit_price_cop))}</button>`).join("")}`
+      : "";
+  }
+
+  function fillSuggestedQuoteFields() {
+    const suggested = state.quoteMaterials?.suggested || {};
+    const map = {
+      nombre: suggested.nombre,
+      razon_social: suggested.razon_social || suggested.nombre,
+      nit: suggested.nit,
+      cedula: suggested.cedula,
+      telefono: suggested.telefono,
+      contacto: suggested.nombre,
+    };
+    Object.entries(map).forEach(([key, value]) => {
+      const input = document.querySelector(`#quote-form [data-quote-field="${key}"]`);
+      if (input && value && !input.value) input.value = value;
+    });
+    if (suggested.telefono && $("quote-phone") && !$("quote-phone").value) $("quote-phone").value = suggested.telefono;
+  }
+
+  function renderQuoteFiles() {
+    const chatBox = $("quote-chat-files");
+    const savedBox = $("quote-saved-files");
+    if (!chatBox || !savedBox) return;
+    const files = state.quoteMaterials?.files || [];
+    const chosen = new Set((state.quoteAttachments || []).map((file) => file.message_id).filter(Boolean));
+    renderQuoteDocNeed();
+    chatBox.innerHTML = files.length ? files.map((file) => `
+      <label class="quote-file-row">
+        <input type="checkbox" data-quote-chat-file="${file.message_id}" ${chosen.has(file.message_id) ? "checked" : ""} />
+        <span><strong>${escapeHtml(file.label)}</strong><small>${escapeHtml(file.caption || (file.kind === "image" ? "Foto" : "Documento"))}</small></span>
+      </label>`).join("") : ($("quote-chat")?.value
+      ? `<p class="muted small">En este chat no hay fotos ni documentos recientes.</p>`
+      : "");
+    savedBox.innerHTML = (state.quoteAttachments || []).map((file, index) => `
+      <div class="quote-saved-file">
+        <label>Sale como
+          <input type="text" maxlength="60" data-quote-file-label="${index}" value="${escapeHtml(file.label || "")}" />
+        </label>
+        <span class="muted small">${escapeHtml(file.filename || file.label || "Archivo")}</span>
+        <button type="button" class="btn ghost small" data-quote-file-remove="${index}">Quitar</button>
+      </div>`).join("");
+  }
+
+  async function loadQuoteMaterials() {
+    const chat = $("quote-chat")?.value;
+    state.quoteMaterials = null;
+    if (!chat) {
+      renderQuoteFiles();
+      return;
+    }
+    try {
+      state.quoteMaterials = await api(`/sales-documents/chats/${chat}/materials`);
+      fillSuggestedQuoteFields();
+    } catch (err) {
+      $("quote-file-status").textContent = err.message || "No se pudo leer ese chat.";
+    }
+    renderQuoteFiles();
+    renderQuotePreview();
+  }
+
+  const QUOTE_ASKS = [
+    { key: "nombre", label: "Nombre del cliente", kind: "text" },
+    { key: "razon_social", label: "Razón social", kind: "text" },
+    { key: "nit", label: "NIT", kind: "text" },
+    { key: "rut", label: "RUT", kind: "document" },
+    { key: "camara", label: "Cámara de comercio", kind: "document" },
+  ];
+
+  function profilePriceHtml(line = {}) {
+    return `<div class="quote-profile-price">
+      <input type="text" class="quote-profile-price-name" maxlength="120" value="${escapeHtml(line.name || "")}" placeholder="Qué se cotiza" />
+      <input type="number" class="quote-profile-price-value" min="0" step="1" value="${Number(line.unit_price_cop || 0)}" />
+      <button type="button" class="btn ghost small quote-profile-price-remove">Quitar</button>
+    </div>`;
+  }
+
+  function askChipHtml(field, on) {
+    return `<button type="button" class="quote-ask-chip${on ? " is-on" : ""}" data-ask-key="${escapeHtml(field.key)}" data-ask-kind="${escapeHtml(field.kind)}" data-ask-label="${escapeHtml(field.label)}" data-ask-required="${field.required === false ? "0" : "1"}">${escapeHtml(field.label)}</button>`;
+  }
+
+  function renderAskChips(fields) {
+    const chosen = new Map((fields || []).map((field) => [field.key || field.label, field]));
+    const chips = QUOTE_ASKS.map((ask) => askChipHtml({ ...ask, required: chosen.get(ask.key)?.required !== false }, chosen.has(ask.key)));
+    (fields || []).forEach((field) => {
+      if (QUOTE_ASKS.some((ask) => ask.key === field.key)) return;
+      chips.push(askChipHtml(field, true));
+    });
+    $("quote-profile-fields").innerHTML = chips.join("");
+  }
+
+  function showMakerHome() {
+    $("quote-maker-home")?.classList.remove("hidden");
+    $("quote-profile-form")?.classList.add("hidden");
+    if ($("quote-profile-id")) $("quote-profile-id").value = "";
+    if ($("quote-profile-name")) $("quote-profile-name").value = "";
+    if ($("quote-photo-status")) $("quote-photo-status").textContent = "";
+    renderProfileList();
+  }
+
+  function fillProfileForm(profile, { found = "" } = {}) {
+    $("quote-maker-home")?.classList.add("hidden");
+    $("quote-profile-form")?.classList.remove("hidden");
+    $("quote-profile-id").value = profile?.id || "";
+    $("quote-profile-name").value = profile?.name || "";
+    $("quote-profile-notes").value = profile?.notes || "";
+    $("quote-profile-chat").checked = profile ? !!profile.use_chat : true;
+    const pricing = profile?.pricing || "inventory";
+    $("quote-profile-pricing").value = pricing;
+    $("quote-profile-table-wrap")?.classList.toggle("hidden", pricing !== "table");
+    const fields = profile?.fields?.length ? profile.fields : [
+      { key: "nombre", label: "Nombre del cliente", kind: "text", required: true },
+    ];
+    renderAskChips(fields);
+    $("quote-profile-table").innerHTML = (profile?.price_lines?.length ? profile.price_lines : [{ name: "", unit_price_cop: 0 }]).map(profilePriceHtml).join("");
+    $("quote-profile-delete").classList.toggle("hidden", !profile?.id);
+    $("quote-profile-status").textContent = "";
+    const foundBox = $("quote-profile-found");
+    if (foundBox) {
+      foundBox.textContent = found;
+      foundBox.classList.toggle("hidden", !found);
+    }
+    renderProfileList();
+  }
+
+  function renderProfileList() {
+    const box = $("quote-profile-list");
+    if (!box) return;
+    const current = $("quote-profile-id")?.value || "";
+    box.innerHTML = quoteProfiles().map((profile) => `
+      <button type="button" class="quote-profile-item${profile.id === current ? " is-on" : ""}" data-quote-profile-edit="${profile.id}">
+        <strong>${escapeHtml(profile.name)}</strong>
+        <span>${escapeHtml(quoteProfileSummary(profile))}</span>
+      </button>`).join("");
+    setSplitRow($("quotes-panel"), "cotizadores", quoteProfiles().length ? `${quoteProfiles().length} guardados` : "Sube tu tabla");
+  }
+
+  function readProfileForm() {
+    const pricing = $("quote-profile-pricing")?.value || "inventory";
+    const fields = [...document.querySelectorAll("#quote-profile-fields .quote-ask-chip.is-on")].map((chip) => ({
+      key: chip.dataset.askKey,
+      label: chip.dataset.askLabel,
+      kind: chip.dataset.askKind,
+      required: chip.dataset.askRequired !== "0",
+    }));
+    if (!fields.some((field) => field.kind === "text")) {
+      fields.unshift({ key: "nombre", label: "Nombre del cliente", kind: "text", required: true });
+    }
+    return {
+      name: $("quote-profile-name").value.trim(),
+      pricing,
+      use_chat: $("quote-profile-chat").checked,
+      notes: $("quote-profile-notes").value.trim(),
+      fields,
+      price_lines: [...document.querySelectorAll("#quote-profile-table .quote-profile-price")].map((row) => ({
+        name: row.querySelector(".quote-profile-price-name").value.trim(),
+        unit_price_cop: Number(row.querySelector(".quote-profile-price-value").value || 0),
+      })).filter((line) => line.name),
+    };
+  }
+
+  function quoteSheetFile(file) {
+    return /\.(xlsx|xlsm|csv)$/i.test(file?.name || "");
+  }
+
+  async function readQuotePhoto(file) {
+    const status = $("quote-photo-status");
+    if (!file) return;
+    const sheet = quoteSheetFile(file);
+    if (/\.xls$/i.test(file.name || "")) {
+      status.textContent = "Guarda el Excel como .xlsx y súbelo otra vez.";
+      return;
+    }
+    status.textContent = sheet ? "Leyendo tu Excel…" : "Leyendo tu tabla…";
+    const body = new FormData();
+    body.append("file", file);
+    try {
+      const path = sheet ? "/sales-documents/profiles/from-sheet" : "/sales-documents/profiles/from-photo";
+      const draft = await api(path, { method: "POST", body }, sheet ? 30000 : 90000);
+      const count = (draft.price_lines || []).length;
+      fillProfileForm(draft, { found: `Encontré ${count} ${count === 1 ? "precio" : "precios"}. Revisa y guarda.` });
+      status.textContent = "";
+    } catch (err) {
+      status.textContent = err.message || "No pude leer esa tabla.";
+    }
   }
 
   function quoteBrand() {
@@ -7395,9 +8094,16 @@
     until.setDate(until.getDate() + days);
     const lines = quotePreviewLines();
     const total = lines.reduce((sum, line) => sum + line.qty * line.unit_price_cop, 0);
-    const client = $("quote-client")?.value.trim() || "Cliente";
+    const client = quoteDisplayName() || "Cliente";
     const phone = $("quote-phone")?.value.trim() || "";
     const notes = $("quote-notes")?.value.trim() || "";
+    const fields = readQuoteFields();
+    const profile = selectedQuoteProfile();
+    const extra = (profile?.fields || [])
+      .filter((field) => field.kind === "text" && fields[field.key] && field.key !== "razon_social" && field.key !== "nombre")
+      .map((field) => `<span>${escapeHtml(field.label)}: ${escapeHtml(fields[field.key])}</span>`)
+      .join("");
+    const annexes = (state.quoteAttachments || []).map((file) => file.label).filter(Boolean);
     const rows = (lines.length ? lines : [{ name: "Lo que cotizas", qty: 1, unit_price_cop: 0 }]).map((line) => {
       const qty = Math.max(1, Number(line.qty || 1));
       const unit = Number(line.unit_price_cop || 0);
@@ -7432,6 +8138,8 @@
           <small>${receipt ? "Recibido de" : "Preparada para"}</small>
           <strong>${escapeHtml(client)}</strong>
           ${phone ? `<span>${escapeHtml(phone)}</span>` : ""}
+          ${extra}
+          ${annexes.length ? `<span>Anexos: ${escapeHtml(annexes.join(", "))}</span>` : ""}
         </div>
         <table>
           <thead><tr><th>Descripción</th><th>Cant.</th><th>Valor</th><th>Total</th></tr></thead>
@@ -7451,7 +8159,7 @@
     const select = $("quote-chat");
     const current = select.value;
     const chats = state.conversations || [];
-    select.innerHTML = `<option value="">Elegir después</option>` + chats.map((c) =>
+    select.innerHTML = `<option value="">Sin chat todavía</option>` + chats.map((c) =>
       `<option value="${c.id}">${escapeHtml(quoteChatLabel(c))}</option>`
     ).join("");
     if ([...select.options].some((opt) => opt.value === current)) select.value = current;
@@ -7482,8 +8190,11 @@
           <span class="muted small">${doc.kind === "receipt" ? "Recibo" : doc.status === "sent" ? "Cotización enviada" : "Cotización"}</span>
         </header>
         <p class="order-who">${escapeHtml(doc.total_cop ? quoteMoney(doc.total_cop) : (doc.total_label || "Sin total"))}</p>
+        ${(doc.field_lines || []).length ? `<p class="muted small">${escapeHtml(doc.field_lines.map((line) => `${line.label}: ${line.value}`).join(" · "))}</p>` : ""}
+        ${(doc.attachments || []).length ? `<p class="muted small">Anexos: ${escapeHtml(doc.attachments.map((file) => file.label).join(", "))}</p>` : ""}
         <div class="quote-card-actions">
           <button type="button" class="btn ghost small" data-doc-pdf="${doc.id}">Ver PDF</button>
+          ${doc.kind === "quote" && state.canWrite ? `<button type="button" class="btn ghost small" data-doc-delete="${doc.id}">Borrar</button>` : ""}
           ${state.canWrite ? `<select data-doc-chat="${doc.id}"><option value="">Chat</option>${chatOptions}</select>
           <button type="button" class="btn primary small" data-doc-send="${doc.id}">Enviar por WhatsApp</button>` : ""}
         </div>
@@ -7524,10 +8235,19 @@
     $("quote-biz-phone").value = biz.phone || "";
     $("quote-address").value = biz.address || "";
     renderQuoteLogo(biz);
-    if (!$("quote-lines").children.length) $("quote-lines").insertAdjacentHTML("beforeend", quoteLineHtml());
+    if (!state.quoteProfileId) state.quoteProfileId = (state.salesDocs.profiles || [])[0]?.id || "";
+    renderQuoteProfilePick();
+    if (!state.quoteDraft && !$("quote-fields").children.length) {
+      applyQuoteProfile(selectedQuoteProfile(), { resetLines: !$("quote-lines").children.length });
+    } else if (!$("quote-lines").children.length) {
+      $("quote-lines").insertAdjacentHTML("beforeend", quoteLineHtml());
+    }
     fillQuoteChats();
+    if ($("quote-profile-form")?.classList.contains("hidden")) showMakerHome();
+    else renderProfileList();
     refreshQuoteTotal();
     renderQuoteDocs();
+    renderQuoteFiles();
     renderQuotePreview();
     if (state.orders) renderOrders();
   }
@@ -9116,11 +9836,17 @@
 
   function syncInterestButtons(conv) {
     const interestedBtn = $("mark-interested-btn");
+    const paidBtn = $("mark-paid-btn");
     const notInterestedBtn = $("mark-not-interested-btn");
     if (!interestedBtn || !notInterestedBtn) return;
     const status = conv?.interest_status || null;
     interestedBtn.classList.toggle("active", status === "interested");
     interestedBtn.classList.toggle("interested", status === "interested");
+    if (paidBtn) {
+      paidBtn.classList.toggle("active", status === "paid");
+      paidBtn.classList.toggle("paid", status === "paid");
+      paidBtn.disabled = !state.canWrite;
+    }
     notInterestedBtn.classList.toggle("active", status === "not_interested");
     notInterestedBtn.classList.toggle("not-interested", status === "not_interested");
     const disabled = !state.canWrite;
@@ -9133,8 +9859,10 @@
     const conv = state.conversations.find((c) => c.id === state.activeId);
     const next = conv?.interest_status === status ? null : status;
     const interestedBtn = $("mark-interested-btn");
+    const paidBtn = $("mark-paid-btn");
     const notInterestedBtn = $("mark-not-interested-btn");
     interestedBtn.disabled = true;
+    if (paidBtn) paidBtn.disabled = true;
     notInterestedBtn.disabled = true;
     try {
       const updated = await api(`/conversations/${state.activeId}/interest`, {
@@ -9261,7 +9989,6 @@
           state.convCache = all;
           state.convFetchedAt = Date.now();
           recalculateInterestedCount(all);
-          updateAdsSummary(all);
           const filtered =
             state.chatListTab === "all"
               ? all
@@ -10252,9 +10979,9 @@
   }
 
   $("tab-chats-interested").addEventListener("click", () => switchChatTab("interested"));
+  $("tab-chats-paid")?.addEventListener("click", () => switchChatTab("paid"));
   $("tab-chats-not-interested").addEventListener("click", () => switchChatTab("not_interested"));
   $("tab-chats-all").addEventListener("click", () => switchChatTab("all"));
-  $("tab-chats-ads")?.addEventListener("click", () => switchChatTab("ads"));
 
   function closeActiveChat() {
     if (!state.activeId) return;
@@ -10365,6 +11092,14 @@
     refreshQuoteTotal();
   });
   $("quote-lines").addEventListener("click", (e) => {
+    const stock = e.target.closest(".quote-line-from-stock");
+    if (stock) {
+      const select = stock.closest(".quote-line")?.querySelector(".quote-line-product");
+      stock.classList.add("hidden");
+      select?.classList.remove("hidden");
+      select?.focus();
+      return;
+    }
     const btn = e.target.closest(".quote-line-remove");
     if (!btn) return;
     if ($("quote-lines").children.length === 1) return;
@@ -10444,7 +11179,11 @@
         method: "POST",
         body: JSON.stringify({ text }),
       }, 30000);
-      if (draft.client_name) $("quote-client").value = draft.client_name;
+      if (draft.client_name) {
+        $("quote-client").value = draft.client_name;
+        const nameField = document.querySelector('#quote-form [data-quote-field="nombre"], #quote-form [data-quote-field="razon_social"]');
+        if (nameField && !nameField.value) nameField.value = draft.client_name;
+      }
       if (draft.notes) $("quote-notes").value = draft.notes;
       $("quote-lines").innerHTML = (draft.items || []).map((line) => quoteLineHtml(line)).join("") || quoteLineHtml();
       refreshQuoteTotal();
@@ -10513,9 +11252,213 @@
       status.textContent = err.message || "No se pudieron guardar.";
     }
   });
+  $("quote-table-picks")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quote-pick]");
+    if (!btn) return;
+    const line = selectedQuoteProfile()?.price_lines?.[Number(btn.dataset.quotePick)];
+    if (!line) return;
+    const rows = [...document.querySelectorAll("#quote-lines .quote-line")];
+    const empty = rows.find((row) => !row.querySelector(".quote-line-name-input").value.trim());
+    const target = empty || null;
+    if (!target) $("quote-lines").insertAdjacentHTML("beforeend", quoteLineHtml());
+    const row = target || $("quote-lines").lastElementChild;
+    row.querySelector(".quote-line-name-input").value = line.name;
+    row.querySelector(".quote-line-price").value = String(line.unit_price_cop || 0);
+    refreshQuoteTotal();
+  });
+  $("quote-profile-pick")?.addEventListener("change", (e) => {
+    const input = e.target.closest('input[name="quote-profile"]');
+    if (!input) return;
+    const profile = quoteProfiles().find((item) => item.id === input.value);
+    state.quoteAttachments = [];
+    applyQuoteProfile(profile, { resetLines: true });
+  });
+  $("quote-chat-toggle")?.addEventListener("click", () => {
+    state.quoteChatOpen = true;
+    placeQuoteChat(true, true);
+    $("quote-chat")?.focus();
+  });
+  $("quote-chat")?.addEventListener("change", () => {
+    state.quoteAttachments = (state.quoteAttachments || []).filter((file) => !file.message_id);
+    loadQuoteMaterials();
+  });
+  $("quote-chat-files")?.addEventListener("change", (e) => {
+    const box = e.target.closest("[data-quote-chat-file]");
+    if (!box) return;
+    const file = (state.quoteMaterials?.files || []).find((item) => item.message_id === box.dataset.quoteChatFile);
+    if (!file) return;
+    state.quoteAttachments = state.quoteAttachments || [];
+    if (box.checked) {
+      if (!state.quoteAttachments.some((item) => item.message_id === file.message_id)) {
+        state.quoteAttachments.push({ message_id: file.message_id, label: file.label, filename: file.caption || file.label });
+      }
+    } else {
+      state.quoteAttachments = state.quoteAttachments.filter((item) => item.message_id !== file.message_id);
+    }
+    renderQuoteFiles();
+    renderQuotePreview();
+  });
+  $("quote-saved-files")?.addEventListener("input", (e) => {
+    const input = e.target.closest("[data-quote-file-label]");
+    if (!input) return;
+    const file = state.quoteAttachments?.[Number(input.dataset.quoteFileLabel)];
+    if (file) file.label = input.value.trim();
+    renderQuoteDocNeed();
+    renderQuotePreview();
+  });
+  $("quote-saved-files")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quote-file-remove]");
+    if (!btn) return;
+    state.quoteAttachments.splice(Number(btn.dataset.quoteFileRemove), 1);
+    renderQuoteFiles();
+    renderQuotePreview();
+  });
+  $("quote-file-input")?.addEventListener("change", async () => {
+    const input = $("quote-file-input");
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const status = $("quote-file-status");
+    status.textContent = "Guardando el archivo…";
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const saved = await api("/sales-documents/files", { method: "POST", body }, 30000);
+      const profile = selectedQuoteProfile();
+      const missing = (profile?.fields || []).find((field) => field.kind === "document" && field.required && !(state.quoteAttachments || []).some((item) => item.label.toLowerCase() === field.label.toLowerCase()));
+      state.quoteAttachments = state.quoteAttachments || [];
+      state.quoteAttachments.push({
+        file_id: saved.file_id,
+        label: missing?.label || file.name.replace(/\.[^.]+$/, ""),
+        filename: saved.filename,
+      });
+      renderQuoteFiles();
+      renderQuotePreview();
+      status.textContent = "Archivo listo. Queda guardado con la cotización.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo subir.";
+    } finally {
+      input.value = "";
+    }
+  });
+  $("quote-profile-list")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quote-profile-edit]");
+    if (!btn) return;
+    fillProfileForm(quoteProfiles().find((profile) => profile.id === btn.dataset.quoteProfileEdit));
+  });
+  $("quote-profile-fields")?.addEventListener("click", (e) => {
+    const chip = e.target.closest(".quote-ask-chip");
+    if (!chip) return;
+    chip.classList.toggle("is-on");
+  });
+  $("quote-profile-add-field")?.addEventListener("click", () => {
+    const input = $("quote-ask-extra");
+    const label = input?.value.trim();
+    if (!label) return;
+    let key = label.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "dato";
+    if (!/^[a-z]/.test(key)) key = `dato_${key}`.slice(0, 40);
+    if ([...document.querySelectorAll("#quote-profile-fields .quote-ask-chip")].some((chip) => chip.dataset.askKey === key)) {
+      input.value = "";
+      return;
+    }
+    $("quote-profile-fields").insertAdjacentHTML("beforeend", askChipHtml({ key, label, kind: "text", required: false }, true));
+    input.value = "";
+  });
+  $("quote-profile-add-price")?.addEventListener("click", () => {
+    $("quote-profile-table").insertAdjacentHTML("beforeend", profilePriceHtml());
+  });
+  $("quote-profile-table")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".quote-profile-price-remove");
+    if (!btn) return;
+    if ($("quote-profile-table").children.length === 1) return;
+    btn.closest(".quote-profile-price").remove();
+  });
+  $("quote-profile-new")?.addEventListener("click", () => showMakerHome());
+  $("quote-start-inventory")?.addEventListener("click", () => {
+    const existing = quoteProfiles().find((profile) => profile.pricing === "inventory" && !(profile.fields || []).some((field) => field.kind === "document"));
+    fillProfileForm(existing || { name: "Precio de lista", pricing: "inventory", use_chat: true, fields: [{ key: "nombre", label: "Nombre del cliente", kind: "text", required: true }] });
+  });
+  $("quote-start-company")?.addEventListener("click", () => {
+    const existing = quoteProfiles().find((profile) => (profile.fields || []).some((field) => field.kind === "document"));
+    fillProfileForm(existing || {
+      name: "Persona jurídica",
+      pricing: "inventory",
+      use_chat: true,
+      notes: "Esta propuesta queda sujeta a la documentación de la empresa.",
+      fields: [
+        { key: "razon_social", label: "Razón social", kind: "text", required: true },
+        { key: "nit", label: "NIT", kind: "text", required: true },
+        { key: "rut", label: "RUT", kind: "document", required: true },
+        { key: "camara", label: "Cámara de comercio", kind: "document", required: true },
+      ],
+    });
+  });
+  $("quote-photo-input")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    readQuotePhoto(file);
+  });
+  ["dragenter", "dragover"].forEach((name) => {
+    $("quote-drop")?.addEventListener(name, (e) => {
+      e.preventDefault();
+      $("quote-drop").classList.add("is-over");
+    });
+  });
+  ["dragleave", "drop"].forEach((name) => {
+    $("quote-drop")?.addEventListener(name, (e) => {
+      e.preventDefault();
+      $("quote-drop").classList.remove("is-over");
+    });
+  });
+  $("quote-drop")?.addEventListener("drop", (e) => {
+    readQuotePhoto(e.dataTransfer?.files?.[0]);
+  });
+  $("quote-profile-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const status = $("quote-profile-status");
+    status.textContent = "Guardando…";
+    try {
+      const id = $("quote-profile-id").value;
+      const saved = await api(id ? `/sales-documents/profiles/${id}` : "/sales-documents/profiles", {
+        method: id ? "PUT" : "POST",
+        body: JSON.stringify(readProfileForm()),
+      });
+      await loadQuotesPanel();
+      showMakerHome();
+      $("quote-photo-status").textContent = "Cotizador guardado.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo guardar.";
+    }
+  });
+  $("quote-profile-delete")?.addEventListener("click", async () => {
+    const id = $("quote-profile-id").value;
+    if (!id) return;
+    const status = $("quote-profile-status");
+    try {
+      await api(`/sales-documents/profiles/${id}`, { method: "DELETE" });
+      state.quoteProfileId = "";
+      await loadQuotesPanel();
+      showMakerHome();
+      $("quote-photo-status").textContent = "Cotizador borrado.";
+    } catch (err) {
+      status.textContent = err.message || "No se pudo borrar.";
+    }
+  });
   $("quotes-panel").addEventListener("click", async (e) => {
     const pdf = e.target.closest("[data-doc-pdf]");
     const send = e.target.closest("[data-doc-send]");
+    const remove = e.target.closest("[data-doc-delete]");
+    if (remove) {
+      $("quotes-status").textContent = "";
+      try {
+        await api(`/sales-documents/${remove.dataset.docDelete}`, { method: "DELETE" });
+        if (state.quoteDraft?.id === remove.dataset.docDelete) resetQuoteForm();
+        await loadQuotesPanel();
+        $("quotes-status").textContent = "Cotización borrada.";
+      } catch (err) {
+        $("quotes-status").textContent = err.message || "No se pudo borrar.";
+      }
+      return;
+    }
     if (!pdf && !send) return;
     const id = (pdf || send).dataset.docPdf || send.dataset.docSend;
     $("quotes-status").textContent = "";
@@ -10657,14 +11600,66 @@
     e.preventDefault();
     sendTryAi($("try-ai-input").value);
   });
+  $("try-ai-input")?.addEventListener("input", syncTryAiComposer);
   $("try-ai-card").addEventListener("click", (e) => {
     const chip = e.target.closest(".try-ai-chip");
     if (chip) sendTryAi(chip.textContent);
   });
   $("try-ai-reset").addEventListener("click", () => {
+    tryAi.turns.forEach((t) => t.media?.url && URL.revokeObjectURL(t.media.url));
     tryAi.turns = [];
+    clearTryAiFile();
     $("try-ai-status").textContent = "";
     renderTryAi();
+  });
+  $("try-ai-attach")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = $("try-ai-attach-menu");
+    const open = menu.classList.toggle("hidden") === false;
+    $("try-ai-attach").setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  $("try-ai-attach-menu")?.addEventListener("click", (e) => {
+    const option = e.target.closest("[data-try-attach]");
+    if (!option) return;
+    $("try-ai-attach-menu").classList.add("hidden");
+    $("try-ai-attach").setAttribute("aria-expanded", "false");
+    const kind = option.dataset.tryAttach;
+    if (kind === "document") $("try-ai-file").click();
+    else if (kind === "camera") $("try-ai-camera-input").click();
+    else $("try-ai-gallery").click();
+  });
+  $("try-ai-camera")?.addEventListener("click", () => $("try-ai-camera-input").click());
+  ["try-ai-gallery", "try-ai-camera-input", "try-ai-file"].forEach((id) => {
+    $(id)?.addEventListener("change", () => {
+      const file = $(id).files?.[0];
+      if (file) setTryAiFile(file);
+    });
+  });
+  $("try-ai-attachment-remove")?.addEventListener("click", () => clearTryAiFile());
+  $("try-ai-mic")?.addEventListener("click", () => startTryAiVoice());
+  $("try-ai-voice-cancel")?.addEventListener("click", () => stopTryAiVoice(false));
+  $("try-ai-voice-send")?.addEventListener("click", () => stopTryAiVoice(true));
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#try-ai-form")) $("try-ai-attach-menu")?.classList.add("hidden");
+  });
+  document.addEventListener("paste", (e) => {
+    const pane = document.querySelector('[data-ai-pane="probar"]');
+    if (!pane || !pane.classList.contains("active") || tryAi.busy) return;
+    const file = [...(e.clipboardData?.files || [])][0];
+    if (!file) return;
+    e.preventDefault();
+    setTryAiFile(file);
+  });
+  $("try-ai-form")?.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    $("try-ai-form").classList.add("dragging");
+  });
+  $("try-ai-form")?.addEventListener("dragleave", () => $("try-ai-form").classList.remove("dragging"));
+  $("try-ai-form")?.addEventListener("drop", (e) => {
+    e.preventDefault();
+    $("try-ai-form").classList.remove("dragging");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setTryAiFile(file);
   });
   $("owner-coach-send")?.addEventListener("click", () => sendOwnerCoach());
   $("owner-coach-apply")?.addEventListener("click", () => applyOwnerCoach());
@@ -10777,6 +11772,11 @@
   $("siigo-refresh")?.addEventListener("click", refreshSiigo);
   $("siigo-defaults-btn")?.addEventListener("click", saveSiigoDefaults);
   $("siigo-disconnect")?.addEventListener("click", disconnectSiigo);
+  $("mail-provider")?.addEventListener("change", syncMailProvider);
+  $("mail-connect-btn")?.addEventListener("click", connectMail);
+  $("mail-save-btn")?.addEventListener("click", saveMailSettings);
+  $("mail-disconnect")?.addEventListener("click", disconnectMail);
+  $("mail-test-btn")?.addEventListener("click", testMail);
   $("availability-save")?.addEventListener("click", saveAvailability);
   $("flows-save")?.addEventListener("click", saveFlows);
   $("answer-rules-upload")?.addEventListener("click", () => $("answer-rules-file").click());
@@ -11433,6 +12433,7 @@
   });
 
   $("mark-interested-btn").addEventListener("click", () => setConversationInterest("interested"));
+  $("mark-paid-btn")?.addEventListener("click", () => setConversationInterest("paid"));
   $("mark-not-interested-btn").addEventListener("click", () => setConversationInterest("not_interested"));
   $("chat-claim-btn")?.addEventListener("click", () => claimActiveChat());
   $("chat-assignee-pick")?.addEventListener("click", (e) => {

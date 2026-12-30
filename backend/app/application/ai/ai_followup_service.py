@@ -117,7 +117,12 @@ def due_followups(db: Session, tenant: Tenant, now: datetime) -> list[Conversati
         Conversation.is_archived.is_(False),
         or_(
             Conversation.interest_status.is_(None),
-            Conversation.interest_status != ConversationInterest.NOT_INTERESTED.value,
+            Conversation.interest_status.notin_(
+                (
+                    ConversationInterest.NOT_INTERESTED.value,
+                    ConversationInterest.PAID.value,
+                )
+            ),
         ),
         Conversation.last_message_at <= latest,
         Conversation.last_message_at >= latest - FOLLOWUP_WINDOW,

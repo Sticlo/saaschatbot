@@ -17,9 +17,53 @@
         <a [href]="panelUrl">Ir al panel</a>
       </div>
 
-      <p class="legacy-note" *ngIf="keepsLegacyPrice">
-        Tu cuenta conserva el plan actual de {{ formatPlain(subscription?.plan?.price_cop || 200000) }}. Los planes de abajo son para cuentas nuevas.
-      </p>
+      <article class="founder-card" *ngIf="keepsLegacyPrice">
+        <div class="founder-frame">
+          <div class="founder-inner">
+            <div class="founder-body">
+              <div class="founder-main">
+                <p class="founder-kicker">Desde el primer día</p>
+                <h2 class="founder-name">Fundador</h2>
+                <p class="founder-origin">Estuviste aquí cuando Omitel empezó.</p>
+                <p class="founder-desc">Todo lo del plan Escala, con 20.000 respuestas al mes.</p>
+                <div class="founder-price-block">
+                  <div class="founder-old" *ngIf="founderCycle.old as oldPrice">{{ formatPlain(oldPrice) }}</div>
+                  <div class="founder-price">{{ formatPlain(founderCycle.charge) }} <small>{{ founderCycle.unit }}</small></div>
+                  <div class="founder-cycle">{{ founderCycle.text }}</div>
+                </div>
+                <p class="founder-fine">Solo Omitel. Incluye 20.000 respuestas de la IA al mes. Meta cobra WhatsApp aparte.</p>
+                <p class="founder-thanks">Tu lugar se queda. Este plan es para quienes confiaron desde el inicio.</p>
+                <div>
+                  <button
+                    type="button"
+                    class="founder-btn"
+                    [disabled]="!canRenewFounder"
+                    (click)="onFounderSelect()"
+                  >
+                    {{ checkoutLoading && activePlanSlug === 'fundador' ? 'Abriendo pago…' : founderCta }}
+                  </button>
+                  <p class="founder-btn-sub">El cobro de Bold queda en {{ formatPlain(founderCycle.charge) }}.</p>
+                </div>
+              </div>
+              <ul class="founder-benefits">
+                <li><b>Todo lo de Escala.</b></li>
+                <li><b>20.000 respuestas al mes.</b> Si se acaban, la IA se pausa y tu equipo sigue contestando.</li>
+                <li><b>Google:</b> las citas también quedan en tu calendario.</li>
+                <li><b>Tu página:</b> la IA ve los cambios y la disponibilidad que publicas ahí.</li>
+                <li><b>Cotizador:</b> mandas la propuesta en PDF y, cuando confirmas el pago, el recibo.</li>
+                <li><b>Hasta 10 asesores</b> en la misma línea.</li>
+                <li class="shopify-benefit">
+                  <a class="shopify-brand" href="https://www.shopify.com" target="_blank" rel="noopener noreferrer">
+                    <img src="/images/shopify-logo.svg" alt="Shopify" width="112" height="32" />
+                  </a>
+                  <span>La IA ve el precio y el stock de tu tienda.</span>
+                </li>
+                <li><b>Siigo:</b> cuando confirmas el pago, emites la factura electrónica desde el pedido.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </article>
 
       <p class="checkout-alert success" *ngIf="checkoutSuccess">{{ checkoutSuccess }}</p>
       <p class="checkout-alert muted" role="status" *ngIf="checkoutInfo && !checkoutSuccess && !checkoutError">{{ checkoutInfo }}</p>
@@ -59,7 +103,7 @@
         <article class="offer-card" *ngFor="let plan of plans" [class.offer-featured]="plan.slug === 'pro'">
           <div class="offer-ribbon">{{ plan.slug === 'pro' ? 'El más elegido' : cycleViewFor(plan).ribbon }}</div>
           <div class="offer-body">
-            <h2 class="offer-name">{{ keepsLegacyPrice && plan.slug === 'basico' ? (subscription?.plan?.name || plan.name) : plan.name }}</h2>
+            <h2 class="offer-name">{{ plan.name }}</h2>
             <p class="offer-desc">{{ plan.description }}</p>
             <div>
               <div class="price-old" *ngIf="cycleViewFor(plan).old as oldPrice">{{ formatPlain(oldPrice) }}</div>
@@ -85,9 +129,9 @@
               <li *ngIf="plan.slug === 'basico'"><b>Entiende audios y fotos:</b> una nota de voz o una imagen cuenta como 2 respuestas.</li>
               <li *ngIf="plan.slug === 'basico'"><b>Tu número se queda contigo:</b> API oficial. El mismo WhatsApp Business, en tu celular y en Omitel.</li>
               <li *ngIf="plan.slug === 'basico'"><b>Citas:</b> la IA agenda y tú las ves en la agenda.</li>
-              <li *ngIf="plan.slug !== 'escala' && (plan.features?.['google_calendar'] || (keepsLegacyPrice && plan.slug === 'basico'))"><b>Google:</b> las citas también quedan en tu calendario.</li>
-              <li *ngIf="plan.slug !== 'escala' && (plan.features?.['site_connection'] || (keepsLegacyPrice && plan.slug === 'basico'))"><b>Tu página:</b> la IA ve los cambios y la disponibilidad que publicas ahí.</li>
-              <li *ngIf="plan.slug !== 'escala' && (plan.features?.['quotes'] || (keepsLegacyPrice && plan.slug === 'basico'))"><b>Cotizador:</b> mandas la propuesta en PDF y, cuando confirmas el pago, el recibo.</li>
+              <li *ngIf="plan.slug !== 'escala' && plan.features?.['google_calendar']"><b>Google:</b> las citas también quedan en tu calendario.</li>
+              <li *ngIf="plan.slug !== 'escala' && plan.features?.['site_connection']"><b>Tu página:</b> la IA ve los cambios y la disponibilidad que publicas ahí.</li>
+              <li *ngIf="plan.slug !== 'escala' && plan.features?.['quotes']"><b>Cotizador:</b> mandas la propuesta en PDF y, cuando confirmas el pago, el recibo.</li>
               <li><b>Hasta {{ advisorLimit(plan) }} asesores</b> en la misma línea.</li>
               <li *ngIf="plan.features?.['shopify']" class="shopify-benefit">
                 <a class="shopify-brand" href="https://www.shopify.com" target="_blank" rel="noopener noreferrer">

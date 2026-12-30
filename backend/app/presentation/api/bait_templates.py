@@ -19,7 +19,9 @@ from app.application.ai.ai_readiness_service import (
     tenant_sales_tips,
 )
 from app.application.ai.ai_owner_coach_service import CoachError, apply_change, propose_change, undo_change
-from app.application.ai.ai_trial_service import TrialError, try_reply
+from app.application.ai.ai_trial_media import TrialMediaError, understand_client_media
+from app.application.ai.ai_trial_service import TrialError, _take_try, try_reply
+from app.application.ai.ai_usage_service import check_daily_reply_quota
 from app.application.products.product_import_service import MAX_IMPORT_BYTES
 from app.shared.core.rate_limit import enforce_rate_limit
 from app.application.billing.tenant_service import is_placeholder_business_name, log_audit
@@ -158,6 +160,87 @@ def try_ai(body: TryAiRequest, current: RequireAgent, db: Session = Depends(get_
         flow_id=result.flow_id,
         flow=result.flow,
     )
+
+
+def _try_ai_response(result) -> TryAiResponse:
+    return TryAiResponse(
+        reply=result.reply,
+        photos=result.photos,
+        attachment=result.attachment,
+        notes=result.notes,
+        flow_id=result.flow_id,
+        flow=result.flow,
+    )
+
+
+@router.post("/try-ai/media", response_model=TryAiResponse)
+def try_ai_media(
+    current: RequireAgent,
+    db: Session = Depends(get_db),
+    turns: str = Form(default="[]"),
+    sent_flows: str = Form(default="[]"),
+    sent_files: str = Form(default="[]"),
+    caption: str = Form(default=""),
+    kind: str = Form(default=""),
+    file: UploadFile = File(...),
+):
+    """El dueño prueba la IA como un cliente: audio, foto, video o archivo. No toca chats reales."""
+    import json
+
+    enforce_rate_limit(
+        f"try-ai-media:{current.tenant_id}",
+        limit=40,
+        window_seconds=3600,
+        message="Mandaste muchos archivos de prueba seguidos. Intenta de nuevo en un rato.",
+    )
+    tenant = db.query(Tenant).filter(Tenant.id == current.tenant_id).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant no encontrado")
+    try:
+        prior = json.loads(turns or "[]")
+        flows = json.loads(sent_flows or "[]")
+        files = json.loads(sent_files or "[]")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail="No se pudo leer la conversación de prueba.") from exc
+    if not isinstance(prior, list) or len(prior) > 19:
+        raise HTTPException(status_code=422, detail="La prueba ya es muy larga. Empieza de nuevo.")
+    clean_turns = []
+    for item in prior:
+        if not isinstance(item, dict) or item.get("from") not in {"client", "ai"}:
+            raise HTTPException(status_code=422, detail="No se pudo leer la conversación de prueba.")
+        clean_turns.append({"from": item["from"], "text": str(item.get("text") or "")[:1000]})
+    data = file.file.read(16 * 1024 * 1024 + 1)
+    try:
+        media = understand_client_media(file.filename or "", data, caption, kind)
+    except TrialMediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if media.unreadable_reply:
+        ok, _, _, err = check_daily_reply_quota(db, tenant)
+        if not ok:
+            raise HTTPException(status_code=422, detail=err or "Tu plan no incluye respuestas de la IA.")
+        try:
+            _take_try(tenant.id)
+        except TrialError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        db.rollback()
+        return TryAiResponse(reply=media.unreadable_reply, heard=(media.heard or caption.strip())[:1000])
+    clean_turns.append({"from": "client", "text": media.heard[:1000]})
+    try:
+        result = try_reply(
+            db,
+            tenant,
+            clean_turns,
+            sent_flows={str(item) for item in flows if item} if isinstance(flows, list) else set(),
+            sent_files={str(item) for item in files if item} if isinstance(files, list) else set(),
+        )
+    except TrialError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DeepSeekError as exc:
+        raise HTTPException(status_code=503, detail="La IA no respondió. Intenta otra vez en un momento.") from exc
+    db.rollback()
+    response = _try_ai_response(result)
+    response.heard = media.heard[:1000]
+    return response
 
 
 class OwnerCoachApply(BaseModel):

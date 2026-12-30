@@ -113,6 +113,37 @@ def detect_purchase_intent(text: str) -> bool:
     return detect_closing_intent(text) or detect_interest_signal(text)
 
 
+_PAYMENT_TALK = (
+    "comprobante",
+    "ya pagué",
+    "ya pague",
+    "ya transferí",
+    "ya transferi",
+    "ya consigné",
+    "ya consigne",
+    "te mandé el pago",
+    "te mande el pago",
+    "aquí está el pago",
+    "aqui esta el pago",
+)
+_REQUOTE_RE = re.compile(
+    r"\b(cotiz\w*|presupuesto|otra vez|de nuevo|otro pedido|nueva compra|"
+    r"cu[aá]nto (vale|cuesta|sale|es)|precio de)\b"
+)
+
+
+def starts_new_sale(text: str) -> bool:
+    """Después de pagar, esto abre otro ciclo: vuelve a cotizar o a pedir. El comprobante no."""
+    lower = (text or "").lower().strip()
+    if not lower or any(p in lower for p in _NO_INTEREST):
+        return False
+    if any(p in lower for p in _PAYMENT_TALK):
+        return False
+    if _REQUOTE_RE.search(lower) or detect_interest_signal(text):
+        return True
+    return detect_closing_intent(text)
+
+
 def build_qualify_system_prompt(
     tenant: Tenant,
     profile: Optional[TenantProfile],

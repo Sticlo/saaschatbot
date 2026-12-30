@@ -757,6 +757,15 @@ def _close_on_interest(
     if interest is None:
         return False
 
+    # Ya pagó: un mensaje de compra abre otro ciclo y la IA sigue atendiendo.
+    if (
+        conversation.interest_status == ConversationInterest.PAID.value
+        and interest == ConversationInterest.INTERESTED.value
+    ):
+        conversation.interest_status = interest
+        publish_conversation_updated(tenant.id, conversation)
+        return False
+
     if _was_handed_off(conversation.id):
         conversation.interest_status = interest
         publish_conversation_updated(tenant.id, conversation)
@@ -1697,12 +1706,20 @@ def _apply_stage(
     booking_tip: bool = False,
     chosen: str = "",
 ) -> None:
+    from app.application.ai.ai_qualify_service import starts_new_sale
+
+    was_paid = conversation.interest_status == ConversationInterest.PAID.value
     if stage == STAGE_CHATTING:
+        # Pagó y solo sigue la charla: se queda en pagó. Si vuelve a cotizar, otro ciclo.
+        if was_paid and starts_new_sale(_turn_text(message)):
+            conversation.interest_status = ConversationInterest.INTERESTED.value
+            publish_conversation_updated(tenant.id, conversation)
         return
     # Interesado prematuro: algunos negocios (ej. glamping) quieren 2–3 preguntas de producto
     # antes de etiquetar. El «cierre» (ya quiere reservar/pagar) sí marca de una.
+    # Quien ya pagó y vuelve a preguntar no espera ese mínimo: es un ciclo nuevo.
     min_msgs = _interest_min_client_messages(tenant)
-    if min_msgs > 0 and stage == STAGE_INTERESTED:
+    if min_msgs > 0 and stage == STAGE_INTERESTED and not was_paid:
         engaged = _substantive_inbound_count(db, conversation.id)
         if engaged < min_msgs:
             log.info(
@@ -1983,6 +2000,11 @@ def _deliver_reply(
         booking_tip=_could_have_booked(db, tenant, message),
         chosen=reply.chosen,
     )
+    from app.application.conversations.client_stage import settle_from_orders
+
+    if settle_from_orders(db, conversation, _turn_text(message)):
+        db.commit()
+        publish_conversation_updated(tenant.id, conversation)
     return True
 
 
@@ -2034,6 +2056,14 @@ def _save_order(db: Session, tenant: Tenant, conversation: Conversation, order: 
         log.exception("No se pudo guardar el pedido conv=%s", conversation.id)
         return
     if saved is not None:
+        try:
+            from app.application.integrations.company_mail_service import try_ai_notice
+
+            try_ai_notice(db, tenant, saved)
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception("No se pudo avisar la venta por correo conv=%s", conversation.id)
         try:
             from app.application.integrations.google_sheets_service import sync_order_sheet
 

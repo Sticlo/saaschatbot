@@ -76,7 +76,7 @@ def test_shop_domain_only_accepts_myshopify():
 
 
 def test_basico_and_pro_cannot_connect_shopify(client: TestClient):
-    for slug in ("basico", "pro", "actual"):
+    for slug in ("basico", "pro"):
         account = _register(client)
         _pay(account["email"], slug)
         summary = client.get("/api/v1/subscriptions/me", headers=account["headers"]).json()

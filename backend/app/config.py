@@ -252,9 +252,9 @@ class Settings(BaseSettings):
     # Cobro de prueba: solo este correo paga este valor. El precio público no cambia.
     bold_test_payer_email: str = "kofix459@gmail.com"
     bold_test_amount_cop: int = 1000
-    # Clientes que conservan $200.000 y su plan actual, sin el tope de los planes nuevos.
+    # Fundadores que se quedan en Fundador aunque la consola no se los haya asignado.
     legacy_plan_price_emails: str = (
-        "bajoelcieloglamping@gmail.com,hotelcannesmedellin@gmail.com,rineventos@gmail.com"
+        "bajoelcieloglamping@gmail.com,hotelcannesmedellin@gmail.com,rineventos@gmail.com,kofix459@gmail.com"
     )
 
     # Wompi — pagos COP (Colombia)

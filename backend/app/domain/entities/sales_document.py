@@ -35,6 +35,13 @@ class SalesDocument(Base):
     )
     client_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     client_phone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    profile_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("quote_profiles.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Datos que pidió el cotizador: razón social, NIT, contacto…
+    client_fields: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    # Archivos que el cliente mandó o el negocio subió: RUT, cámara de comercio…
+    attachments: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     items: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     valid_until: Mapped[Optional[date]] = mapped_column(Date, nullable=True)

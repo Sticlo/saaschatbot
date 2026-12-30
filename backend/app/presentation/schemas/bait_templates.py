@@ -148,3 +148,4 @@ class TryAiResponse(BaseModel):
     notes: list[str] = Field(default_factory=list)
     flow_id: Optional[str] = None
     flow: list[dict] = Field(default_factory=list)
+    heard: str = ""

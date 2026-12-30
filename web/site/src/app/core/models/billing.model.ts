@@ -49,8 +49,10 @@ export interface SubscriptionSummary {
   plan: {
     slug: string;
     name: string;
+    description?: string | null;
     price_cop?: number;
     max_team_members?: number;
+    features?: Record<string, unknown> | null;
   };
   trial_ends_at?: string | null;
   trial_days_left?: number | null;

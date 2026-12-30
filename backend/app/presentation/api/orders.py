@@ -21,7 +21,7 @@ from app.application.orders.order_service import (
     set_status,
 )
 from app.application.realtime.realtime_service import publish_panel_event
-from app.domain.entities import Tenant
+from app.domain.entities import Conversation, Tenant
 from app.infrastructure.persistence.database import get_db
 from app.shared.core.deps import RequireAgent, RequireOwner, RequireViewer
 from app.shared.core.rate_limit import enforce_rate_limit
@@ -64,6 +64,7 @@ class OrderResponse(BaseModel):
     status: str
     tracking: str = ""
     dispatched_at: Optional[str] = None
+    mail_notice_sent_at: Optional[str] = None
     created_at: Optional[str] = None
     customer_notified: bool = False
 
@@ -73,6 +74,15 @@ def _sync_sheet(db: Session, tenant_id, order) -> None:
     if tenant is None:
         return
     google_sheets_service.sync_order_sheet(db, tenant, order)
+
+
+def _notify_sale_mail(db: Session, tenant: Tenant | None, order) -> None:
+    if tenant is None:
+        return
+    from app.application.integrations.company_mail_service import try_ai_notice
+
+    try_ai_notice(db, tenant, order)
+    db.commit()
 
 
 @router.get("", response_model=list[OrderResponse])
@@ -155,7 +165,14 @@ def patch_order(order_id: uuid.UUID, body: OrderUpdate, current: RequireAgent, d
     db.refresh(order)
     _sync_sheet(db, current.tenant_id, order)
     db.commit()
+    _notify_sale_mail(db, tenant, order)
     publish_panel_event(current.tenant_id, {"type": "orders.updated"})
+    if order.conversation_id:
+        conversation = db.get(Conversation, order.conversation_id)
+        if conversation is not None:
+            from app.application.realtime.realtime_service import publish_conversation_updated
+
+            publish_conversation_updated(current.tenant_id, conversation)
     return OrderResponse(**order_to_dict(order), customer_notified=notified)
 
 

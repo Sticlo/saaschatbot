@@ -754,6 +754,13 @@ def save_inbound_message(
             publish_conversation_updated(tenant.id, conversation)
 
     if is_live and message is not None:
+        from app.application.conversations.client_stage import note_inbound_interest
+
+        if note_inbound_interest(conversation, body or ""):
+            if publish:
+                from app.application.realtime.realtime_service import publish_conversation_updated
+
+                publish_conversation_updated(tenant.id, conversation)
         try:
             from app.application.whatsapp.viral_pace_service import note_customer_inbound
 

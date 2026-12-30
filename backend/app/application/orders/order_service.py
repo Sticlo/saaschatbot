@@ -85,6 +85,9 @@ def record_ai_order(db: Session, tenant: Tenant, conversation: Conversation, sum
     if order.status == STATUS_PENDING and (order.payment_proof or is_cash_on_delivery(order.payment)):
         order.status = STATUS_READY
     db.flush()
+    from app.application.conversations.client_stage import settle_from_orders
+
+    settle_from_orders(db, conversation)
     return order
 
 
@@ -197,12 +200,30 @@ def set_status(
     if status != STATUS_DISPATCHED:
         order.dispatched_at = None
         db.flush()
+        _sync_chat_with_order(db, order)
         return False
     order.dispatched_at = datetime.now(timezone.utc)
     db.flush()
+    _sync_chat_with_order(db, order)
     if not notify_customer or order.conversation_id is None:
         return False
     return _notify_dispatched(db, tenant, order)
+
+
+def _sync_chat_with_order(db: Session, order: Order) -> None:
+    if order.conversation_id is None:
+        return
+    conversation = db.get(Conversation, order.conversation_id)
+    if conversation is None:
+        return
+    from app.application.conversations.client_stage import release_paid_if_order_reopened, settle_from_orders
+
+    if order.status in (STATUS_READY, STATUS_DISPATCHED):
+        settle_from_orders(db, conversation)
+        return
+    release_paid_if_order_reopened(db, conversation)
+    # Si queda una compra anterior pagada, el chat vuelve a «pagó».
+    settle_from_orders(db, conversation)
 
 
 def _notify_dispatched(db: Session, tenant: Tenant, order: Order) -> bool:
@@ -290,5 +311,6 @@ def order_to_dict(order: Order) -> dict:
         "status": order.status,
         "tracking": order.tracking,
         "dispatched_at": order.dispatched_at.isoformat() if order.dispatched_at else None,
+        "mail_notice_sent_at": order.mail_notice_sent_at.isoformat() if order.mail_notice_sent_at else None,
         "created_at": order.created_at.isoformat() if order.created_at else None,
     }

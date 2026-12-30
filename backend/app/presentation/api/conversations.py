@@ -17,7 +17,7 @@ from app.shared.core.phone import is_owner_display_name, is_owner_jid, is_lid_pl
 from app.config import settings
 from app.infrastructure.persistence.database import get_db
 from app.domain.entities import Conversation, Message, Tenant, User, WhatsAppSession
-from app.domain.entities.enums import ConversationMode, MessageSource, UserRole
+from app.domain.entities.enums import ConversationInterest, ConversationMode, MessageSource, UserRole
 from app.application.whatsapp.whatsapp_status import can_send_whatsapp
 from app.application.conversations.send_once import send_once
 from app.presentation.schemas.whatsapp import (
@@ -355,6 +355,10 @@ def list_conversations(
         Conversation.last_message_at.desc().nullslast(),
         Conversation.created_at.desc(),
     ).all()
+    from app.application.conversations.client_stage import sync_paid_conversations
+
+    if sync_paid_conversations(db, rows):
+        db.commit()
     owner_jid = session.bound_owner_jid or ""
     owner_phone = normalize_phone(session.phone_number or "")
     from app.application.whatsapp.whatsapp_status import build_owner_display_names
@@ -1006,7 +1010,11 @@ def update_conversation_interest(
         raise HTTPException(status_code=404, detail="Conversación no encontrada")
 
     conversation.interest_status = body.interest_status
-    if body.interest_status:
+    # Pagó es una etiqueta de la venta. Interesado y no interesado pasan el chat a una persona.
+    if body.interest_status in (
+        ConversationInterest.INTERESTED.value,
+        ConversationInterest.NOT_INTERESTED.value,
+    ):
         conversation.ai_active = False
         conversation.ai_override_global = False
         conversation.mode = ConversationMode.MANUAL.value

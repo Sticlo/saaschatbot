@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/panel/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/panel/apple-touch-icon.png">
   <script src="/static/panel/theme.js?v=1"></script>
-  <link rel="stylesheet" href="/static/panel/styles.css?v=177" />
+  <link rel="stylesheet" href="/static/panel/styles.css?v=197" />
 </head>
 <body>
   <div id="app">
@@ -181,12 +181,11 @@
               <button type="button" id="tab-chats-interested" class="chat-tab">
                 Interesados <span id="interested-count-badge" class="tab-count-badge hidden">0</span>
               </button>
-              <button type="button" id="tab-chats-not-interested" class="chat-tab">No interesados</button>
-              <button type="button" id="tab-chats-ads" class="chat-tab">
-                Anuncios <span id="ads-count-badge" class="tab-count-badge hidden">0</span>
+              <button type="button" id="tab-chats-paid" class="chat-tab">
+                Pagaron <span id="paid-count-badge" class="tab-count-badge hidden">0</span>
               </button>
+              <button type="button" id="tab-chats-not-interested" class="chat-tab">No interesados</button>
             </div>
-            <p id="ads-summary" class="ads-summary hidden"></p>
             <ul id="conversation-list" class="conversation-list"></ul>
           </div>
         </aside>
@@ -274,6 +273,7 @@
                 <p class="chat-sheet-title">Este chat</p>
                 <div class="chat-interest-btns">
                   <button type="button" id="mark-interested-btn" class="interest-btn">Interesado</button>
+                  <button type="button" id="mark-paid-btn" class="interest-btn">Pagó</button>
                   <button type="button" id="mark-not-interested-btn" class="interest-btn">No interesado</button>
                 </div>
                 <div class="chat-toggles">
@@ -682,7 +682,7 @@
               <section class="ai-pane" data-ai-pane="probar" data-ai-group="probar">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Probar mi IA</h3><p>Escríbele como un cliente. Responde igual que en WhatsApp, <strong>sin enviarle nada a nadie</strong>.</p></div>
+                  <div><h3>Probar mi IA</h3><p>Escríbele como un cliente. Puedes mandar audio, foto, video o archivo. <strong>Nada se le envía a nadie</strong>.</p></div>
                 </header>
                 <div id="try-ai-card" class="try-ai-card">
                   <div id="try-ai-messages" class="try-ai-messages hidden" aria-live="polite"></div>
@@ -692,9 +692,49 @@
                     <button type="button" class="try-ai-chip">¿Tienen fotos?</button>
                     <button type="button" class="try-ai-chip">Quiero comprar</button>
                   </div>
-                  <form id="try-ai-form" class="try-ai-form">
-                    <input type="text" id="try-ai-input" maxlength="1000" placeholder="Escribe como un cliente…" autocomplete="off" />
-                    <button type="submit" id="try-ai-send" class="btn primary">Enviar</button>
+                  <form id="try-ai-form" class="try-ai-form try-ai-composer composer">
+                    <div id="try-ai-attachment" class="try-ai-attachment hidden">
+                      <img id="try-ai-attachment-img" alt="" hidden />
+                      <video id="try-ai-attachment-video" hidden muted playsinline></video>
+                      <span id="try-ai-attachment-name"></span>
+                      <button type="button" id="try-ai-attachment-remove" class="link-btn">Quitar</button>
+                    </div>
+                    <div id="try-ai-attach-menu" class="attach-menu hidden" role="menu">
+                      <button type="button" class="attach-option" data-try-attach="document" role="menuitem">Documento</button>
+                      <button type="button" class="attach-option" data-try-attach="gallery" role="menuitem">Fotos y videos</button>
+                      <button type="button" class="attach-option" data-try-attach="camera" role="menuitem">Cámara</button>
+                    </div>
+                    <div class="composer-row">
+                      <button type="button" id="try-ai-attach" class="composer-icon" aria-label="Adjuntar" aria-haspopup="menu" aria-expanded="false" title="Adjuntar">
+                        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+                      </button>
+                      <div class="composer-field">
+                        <input type="text" id="try-ai-input" maxlength="1000" placeholder="Escribe como un cliente…" autocomplete="off" />
+                        <button type="button" id="try-ai-camera" class="composer-icon composer-camera" aria-label="Tomar foto" title="Tomar foto">
+                          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+                        </button>
+                      </div>
+                      <button type="submit" id="try-ai-send" class="btn primary composer-send" aria-label="Enviar" title="Enviar">
+                        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+                      </button>
+                      <button type="button" id="try-ai-mic" class="composer-send composer-mic" aria-label="Grabar nota de voz" title="Grabar nota de voz">
+                        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M18.5 11.5a6.5 6.5 0 0 1-13 0M12 18v3"/></svg>
+                      </button>
+                    </div>
+                    <div id="try-ai-voice" class="voice-bar hidden" aria-live="polite">
+                      <button type="button" id="try-ai-voice-cancel" class="composer-icon" aria-label="Descartar nota de voz" title="Descartar">
+                        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg>
+                      </button>
+                      <span class="voice-dot" aria-hidden="true"></span>
+                      <span id="try-ai-voice-time" class="voice-time">0:00</span>
+                      <span class="voice-hint">Grabando nota de voz</span>
+                      <button type="button" id="try-ai-voice-send" class="composer-send" aria-label="Enviar nota de voz" title="Enviar">
+                        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+                      </button>
+                    </div>
+                    <input type="file" id="try-ai-gallery" accept="image/jpeg,image/png,image/webp,image/heic,video/mp4,video/quicktime,video/webm" hidden />
+                    <input type="file" id="try-ai-camera-input" accept="image/*" capture="environment" hidden />
+                    <input type="file" id="try-ai-file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.mp3,.m4a,.mp4,.mov,.webm,audio/*,image/*,video/*" hidden />
                   </form>
                   <div class="try-ai-foot">
                     <p id="try-ai-status" class="ai-save-status muted small"></p>
@@ -865,6 +905,11 @@
                 <span class="ai-row-body"><strong data-short="Siigo">Siigo</strong><span class="ai-row-sub" data-ai-sub="siigo">Atajo si ya facturas allá</span></span>
                 <span class="ai-row-mark" data-ai-mark="siigo"></span>
               </button>
+              <button type="button" class="ai-row" data-ai-open="mail">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16v10H4z"/><path d="m4 8 8 6 8-6"/></svg></span>
+                <span class="ai-row-body"><strong data-short="Correo">Correo</strong><span class="ai-row-sub" data-ai-sub="mail">Aviso cuando se cierra una venta</span></span>
+                <span class="ai-row-mark" data-ai-mark="mail"></span>
+              </button>
             </nav>
 
             <div class="ai-detail">
@@ -981,6 +1026,62 @@
                   <p id="siigo-status" class="ai-save-status muted small"></p>
                 </section>
               </section>
+              <section class="ai-pane orders-section" data-ai-pane="mail">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Correo</h3><p>Cuando una venta se cierra, el equipo recibe un aviso desde el buzón de tu empresa. Así saben que ese cliente ya pagó y no hay que cobrarle otra vez.</p></div>
+                </header>
+                <section class="site-connect mail-connect">
+                  <p class="muted small">El correo sale de tu Microsoft 365, Google, Zoho u otro proveedor. No sale de Omitel.</p>
+                  <div id="mail-connect-form" class="site-connect-form">
+                    <label class="ai-field"><span>Proveedor</span>
+                      <select id="mail-provider">
+                        <option value="microsoft">Microsoft 365</option>
+                        <option value="google">Google</option>
+                        <option value="zoho">Zoho</option>
+                        <option value="other">Otro</option>
+                      </select>
+                    </label>
+                    <label class="ai-field"><span>Correo de la empresa</span><input type="email" id="mail-from" maxlength="180" placeholder="ventas@tuempresa.com" autocomplete="off" /></label>
+                    <label class="ai-field"><span>Clave</span><input type="password" id="mail-password" maxlength="200" placeholder="Clave o clave de aplicación" autocomplete="new-password" /></label>
+                    <p id="mail-provider-note" class="muted small">En 365 usa la clave de la cuenta o una clave de aplicación. Si el administrador apagó el envío SMTP, tiene que activarlo.</p>
+                    <div id="mail-other-fields" class="hidden">
+                      <label class="ai-field"><span>Servidor</span><input type="text" id="mail-host" maxlength="180" placeholder="smtp.tuempresa.com" autocomplete="off" /></label>
+                      <label class="ai-field"><span>Puerto</span>
+                        <select id="mail-port">
+                          <option value="587">587</option>
+                          <option value="465">465</option>
+                        </select>
+                      </label>
+                    </div>
+                    <button type="button" id="mail-connect-btn" class="btn primary small">Conectar el correo</button>
+                  </div>
+                  <div id="mail-connected" class="hidden">
+                    <p><strong id="mail-connected-name"></strong> <span class="muted small">· Conectado</span></p>
+                    <p class="muted small">Los avisos salen de este buzón.</p>
+                    <button type="button" id="mail-disconnect" class="link-btn">Desconectar</button>
+                  </div>
+                  <div class="mail-mode" role="radiogroup" aria-label="Quién envía el aviso">
+                    <label>
+                      <input type="radio" name="mail-mode" value="manual" checked />
+                      <span><strong>Manual</strong><span>Una persona lo envía desde el pedido.</span></span>
+                    </label>
+                    <label>
+                      <input type="radio" name="mail-mode" value="ai" />
+                      <span><strong>IA</strong><span>Sale solo cuando la venta queda cerrada.</span></span>
+                    </label>
+                  </div>
+                  <label class="ai-field"><span>Correos del equipo</span><textarea id="mail-recipients" rows="3" maxlength="900" placeholder="caja@tuempresa.com&#10;bodega@tuempresa.com"></textarea></label>
+                  <p class="muted small">Hasta 5. Uno por línea.</p>
+                  <div class="ai-pane-actions">
+                    <button type="button" id="mail-save-btn" class="btn primary small">Guardar</button>
+                    <button type="button" id="mail-test-btn" class="btn ghost small hidden">Enviar una prueba</button>
+                  </div>
+                  <p id="mail-error" class="sheets-error hidden"></p>
+                  <p id="mail-agent-note" class="muted small hidden">Pídele al dueño que conecte el correo y elija el modo.</p>
+                  <p id="mail-status" class="ai-save-status muted small"></p>
+                </section>
+              </section>
               <p id="orders-status" class="ai-save-status muted small"></p>
             </div>
           </div>
@@ -994,6 +1095,10 @@
               <button type="button" class="ai-row" data-ai-open="nueva">
                 <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
                 <span class="ai-row-body"><strong>Nueva cotización</strong><span class="ai-row-sub">Ármala y mira el PDF</span></span>
+              </button>
+              <button type="button" class="ai-row" data-ai-open="cotizadores">
+                <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h9M5 17h11"/></svg></span>
+                <span class="ai-row-body"><strong>Tus cotizadores</strong><span class="ai-row-sub" data-ai-sub="cotizadores">Qué datos pide cada uno</span></span>
               </button>
               <button type="button" class="ai-row" data-ai-open="cotizaciones">
                 <span class="ai-row-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16H7zM9 8h6M9 12h6M9 16h3"/></svg></span>
@@ -1021,41 +1126,71 @@
               <section class="ai-pane quote-builder" data-ai-pane="nueva">
                 <header class="ai-pane-head">
                   <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-                  <div><h3>Nueva cotización</h3><p>La armas tú o se la pides a la IA. Al lado ves el PDF.</p></div>
+                  <div><h3>Nueva cotización</h3><p>Cliente, precio y el PDF se actualiza solo.</p></div>
                 </header>
                 <div class="quote-workspace">
                   <form id="quote-form" class="quote-form">
-                    <div class="quote-assist">
-                      <label class="ai-field">Pídeselo a la IA
-                        <textarea id="quote-assist-text" rows="2" maxlength="1000" placeholder="Para Laura, 2 mantenimientos a 80.000"></textarea>
-                      </label>
-                      <button type="button" id="quote-assist-btn" class="btn ghost">Armar cotización</button>
-                      <p id="quote-assist-status" class="muted small"></p>
-                    </div>
-                    <label class="ai-field">Cliente
-                      <input type="text" id="quote-client" maxlength="255" placeholder="Nombre del cliente" required />
+                    <details class="quote-more quote-assist-first">
+                      <summary>Pedirle a la IA que la arme</summary>
+                      <div class="quote-assist">
+                        <label class="ai-field">Qué cotizar
+                          <textarea id="quote-assist-text" rows="2" maxlength="1000" placeholder="Para Laura, 2 mantenimientos a 80.000"></textarea>
+                        </label>
+                        <button type="button" id="quote-assist-btn" class="btn ghost">Armar cotización</button>
+                        <p id="quote-assist-status" class="muted small"></p>
+                      </div>
+                    </details>
+                    <p class="quote-simple-label" id="quote-profile-label">Cotizador</p>
+                    <div id="quote-profile-pick" class="quote-profile-pick" role="radiogroup" aria-label="Cotizador"></div>
+                    <div id="quote-fields" class="quote-fields"></div>
+                    <label class="ai-field hidden">Cliente
+                      <input type="text" id="quote-client" maxlength="255" placeholder="Nombre del cliente" />
                     </label>
+                    <p class="quote-simple-label">Qué cotizas</p>
+                    <div id="quote-table-picks" class="quote-table-picks hidden"></div>
                     <div id="quote-lines" class="quote-lines"></div>
                     <button type="button" id="quote-add-line" class="btn ghost small">Agregar otra línea</button>
-                    <label class="ai-field">Condiciones
-                      <textarea id="quote-notes" rows="2" maxlength="1000" placeholder="Qué incluye, cómo se paga, cuándo se entrega"></textarea>
-                    </label>
+                    <section id="quote-files-box" class="quote-files hidden">
+                      <div class="quote-files-head">
+                        <strong>Documentos</strong>
+                        <span id="quote-docs-need" class="muted small"></span>
+                      </div>
+                      <div class="quote-file-actions">
+                        <button type="button" class="btn ghost small" id="quote-chat-toggle">Traer del chat</button>
+                        <label class="btn ghost small" for="quote-file-input">Subir un archivo</label>
+                      </div>
+                      <div id="quote-chat-slot"></div>
+                      <div id="quote-chat-files" class="quote-chat-files"></div>
+                      <div id="quote-saved-files" class="quote-saved-files"></div>
+                      <input type="file" id="quote-file-input" accept="application/pdf,image/jpeg,image/png,image/webp" hidden />
+                      <p id="quote-file-status" class="muted small"></p>
+                    </section>
+                    <div class="quote-save-bar">
+                      <p id="quote-total" class="quote-total">Total $ 0</p>
+                      <div class="ai-pane-actions">
+                        <button type="submit" class="btn primary" id="quote-save-btn">Guardar cotización</button>
+                        <button type="button" class="btn ghost hidden" id="quote-new-btn">Otra cotización</button>
+                      </div>
+                    </div>
                     <details class="quote-more">
-                      <summary>Teléfono, chat y validez</summary>
+                      <summary>Más</summary>
+                      <div id="quote-optional-fields" class="quote-fields"></div>
+                      <div id="quote-more-slot"></div>
+                      <label class="ai-field">Condiciones
+                        <textarea id="quote-notes" rows="2" maxlength="1000" placeholder="Qué incluye, cómo se paga, cuándo se entrega"></textarea>
+                      </label>
                       <label class="ai-field">Teléfono
                         <input type="text" id="quote-phone" maxlength="64" placeholder="Opcional" />
-                      </label>
-                      <label class="ai-field">Chat para enviarla
-                        <select id="quote-chat"><option value="">Elegir después</option></select>
                       </label>
                       <label class="ai-field">Vale por (días)
                         <input type="number" id="quote-days" min="1" max="90" value="8" />
                       </label>
                     </details>
-                    <p id="quote-total" class="quote-total">Total $ 0</p>
-                    <div class="ai-pane-actions">
-                      <button type="submit" class="btn primary" id="quote-save-btn">Guardar cotización</button>
-                      <button type="button" class="btn ghost hidden" id="quote-new-btn">Otra cotización</button>
+                    <div id="quote-chat-block" class="quote-chat-block">
+                      <label class="ai-field">Chat del cliente
+                        <select id="quote-chat"><option value="">Sin chat todavía</option></select>
+                      </label>
+                      <p id="quote-chat-hint" class="muted small">Si ya mandó los documentos, los marcas aquí.</p>
                     </div>
                   </form>
                   <aside class="quote-preview-wrap" aria-label="Vista previa del PDF">
@@ -1081,6 +1216,57 @@
                   </aside>
                 </div>
                 <p id="quote-form-status" class="ai-save-status muted small"></p>
+              </section>
+              <section class="ai-pane" data-ai-pane="cotizadores">
+                <header class="ai-pane-head">
+                  <button type="button" class="ai-pane-back" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <div><h3>Tus cotizadores</h3><p>Sube tu Excel, una foto o un PDF y te armo el cotizador.</p></div>
+                </header>
+                <div id="quote-maker-home">
+                  <div id="quote-profile-list" class="quote-profile-list"></div>
+                  <label class="quote-drop" id="quote-drop" for="quote-photo-input">
+                    <strong>Arrastra aquí tu tabla de precios</strong>
+                    <span>Excel, foto o PDF. Si ya la tienes en Excel, súbela tal cual.</span>
+                  </label>
+                  <input type="file" id="quote-photo-input" accept=".xlsx,.xlsm,.csv,image/jpeg,image/png,image/webp,application/pdf" hidden />
+                  <div class="quote-maker-starts">
+                    <button type="button" id="quote-start-inventory" class="btn ghost">Usar los precios del inventario</button>
+                    <button type="button" id="quote-start-company" class="btn ghost">Pedir RUT y cámara de comercio</button>
+                  </div>
+                  <p id="quote-photo-status" class="ai-save-status muted small"></p>
+                </div>
+                <form id="quote-profile-form" class="quote-profile-form hidden">
+                  <input type="hidden" id="quote-profile-id" />
+                  <input type="hidden" id="quote-profile-pricing" value="inventory" />
+                  <p id="quote-profile-found" class="muted small hidden"></p>
+                  <label class="ai-field">Nombre
+                    <input type="text" id="quote-profile-name" maxlength="80" placeholder="Ej. Oficinas" required />
+                  </label>
+                  <div id="quote-profile-table-wrap" class="hidden">
+                    <p class="quote-simple-label">Precios</p>
+                    <div id="quote-profile-table" class="quote-profile-table"></div>
+                    <button type="button" id="quote-profile-add-price" class="btn ghost small">Agregar un precio</button>
+                  </div>
+                  <p class="quote-simple-label">Qué le pides al cliente</p>
+                  <div id="quote-profile-fields" class="quote-ask"></div>
+                  <div class="quote-ask-add">
+                    <input type="text" id="quote-ask-extra" maxlength="60" placeholder="Otro dato, por ejemplo ciudad" />
+                    <button type="button" id="quote-profile-add-field" class="btn ghost small">Agregar</button>
+                  </div>
+                  <details class="quote-more">
+                    <summary>Condiciones</summary>
+                    <label class="quote-check"><input type="checkbox" id="quote-profile-chat" checked /> Usar lo que el cliente mandó por el chat</label>
+                    <label class="ai-field">Condiciones de siempre
+                      <textarea id="quote-profile-notes" rows="2" maxlength="1000" placeholder="Opcional. Se copian a cada cotización nueva."></textarea>
+                    </label>
+                  </details>
+                  <div class="ai-pane-actions">
+                    <button type="submit" class="btn primary">Guardar cotizador</button>
+                    <button type="button" id="quote-profile-new" class="btn ghost">Volver</button>
+                    <button type="button" id="quote-profile-delete" class="btn ghost hidden">Borrar este</button>
+                  </div>
+                  <p id="quote-profile-status" class="ai-save-status muted small"></p>
+                </form>
               </section>
               <section class="ai-pane" data-ai-pane="cotizaciones">
                 <header class="ai-pane-head">
@@ -1608,6 +1794,6 @@
       </div>
     </form>
   </dialog>
-  <script src="/static/panel/app.js?v=277"></script>
+  <script src="/static/panel/app.js?v=294"></script>
 </body>
 </html>

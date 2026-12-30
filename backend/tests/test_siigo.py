@@ -132,8 +132,8 @@ def _fake_http(method, url, *, headers, json=None, params=None):
     return FakeResponse(404, {"Errors": [{"Message": "no encontrado"}]})
 
 
-def test_basico_pro_and_actual_cannot_connect_siigo(client: TestClient):
-    for slug in ("basico", "pro", "actual"):
+def test_basico_and_pro_cannot_connect_siigo(client: TestClient):
+    for slug in ("basico", "pro"):
         account = _register(client)
         _pay(account["email"], slug)
         summary = client.get("/api/v1/subscriptions/me", headers=account["headers"]).json()

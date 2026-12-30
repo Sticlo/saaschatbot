@@ -44,6 +44,7 @@ class ConversationStatus(str, enum.Enum):
 class ConversationInterest(str, enum.Enum):
     INTERESTED = "interested"
     NOT_INTERESTED = "not_interested"
+    PAID = "paid"
 
 
 class AiMode(str, enum.Enum):

@@ -45,6 +45,8 @@ class Order(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     tracking: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     dispatched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # El equipo ya recibió el aviso de que esta venta se cerró.
+    mail_notice_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

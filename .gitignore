@@ -16,6 +16,8 @@ logs/
 deploy/backups/
 media_files/
 backend/static/quote-logos/
+backend/static/quote-files/
+backend/app/static/media/
 /services/
 whatsapp/evolution-api/
 .evolution/

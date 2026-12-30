@@ -149,13 +149,33 @@ def _client(page, y: float, document: dict[str, Any], kind: str = "quote") -> fl
     page.setFillColorRGB(*INK)
     page.setFont("Times-Bold", 12)
     page.drawString(18 * mm, y - 5.5 * mm, _plain(document.get("client_name") or "Cliente")[:60])
+    y -= 10.5 * mm
     phone = document.get("client_phone") or ""
     if phone:
         page.setFillColorRGB(*MUTED)
         page.setFont("Times-Roman", 9)
-        page.drawString(18 * mm, y - 10.5 * mm, _plain(phone)[:40])
-        return y - 18 * mm
-    return y - 13 * mm
+        page.drawString(18 * mm, y, _plain(phone)[:40])
+        y -= 5 * mm
+    for line in document.get("field_lines") or []:
+        label = _plain(line.get("label") or "")
+        value = _plain(line.get("value") or "")
+        if not value:
+            continue
+        page.setFillColorRGB(*MUTED)
+        page.setFont("Times-Roman", 9)
+        page.drawString(18 * mm, y, f"{label}: {value}"[:78] if label else value[:78])
+        y -= 4.5 * mm
+    annexes = [
+        _plain(item.get("label") or item.get("filename") or "")
+        for item in (document.get("attachments") or [])
+        if item.get("label") or item.get("filename")
+    ]
+    if annexes:
+        page.setFillColorRGB(*MUTED)
+        page.setFont("Times-Roman", 9)
+        page.drawString(18 * mm, y, ("Anexos: " + ", ".join(annexes))[:90])
+        y -= 5 * mm
+    return y - 4 * mm
 
 
 def _new_page(page, width, height, business, title, kind: str = "quote") -> float:

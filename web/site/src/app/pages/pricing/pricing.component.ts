@@ -154,29 +154,25 @@ export class PricingComponent implements OnInit, OnDestroy {
   }
 
   cycleViewFor(plan: Plan): CycleView {
-    if (this.keepsLegacyPrice && plan.slug === 'basico') {
-      return this.cyclesFor(this.subscription?.plan?.price_cop || 200000)[this.cycle];
-    }
     return this.cyclesFor(plan.price_cop)[this.cycle];
   }
 
+  get founderCycle(): CycleView {
+    return this.cyclesFor(this.subscription?.plan?.price_cop || 200000)[this.cycle];
+  }
+
   replyLimit(plan: Plan): number {
-    if (this.keepsLegacyPrice && plan.slug === 'basico') {
-      return this.userEmail.trim().toLowerCase() === 'hotelcannesmedellin@gmail.com' ? 24000 : 20000;
-    }
     const raw = plan.features?.['ai_monthly_replies'];
     return typeof raw === 'number' ? raw : 0;
   }
 
   advisorLimit(plan: Plan): number {
-    if (this.keepsLegacyPrice && plan.slug === 'basico') {
-      return this.subscription?.plan?.max_team_members || 5;
-    }
     return plan.max_team_members || 0;
   }
 
   get keepsLegacyPrice(): boolean {
-    return this.subscription?.plan?.slug === 'actual';
+    const slug = this.subscription?.plan?.slug;
+    return slug === 'fundador' || slug === 'actual';
   }
 
   metaBillFor(messages: number, january = false): number {
@@ -526,10 +522,33 @@ export class PricingComponent implements OnInit, OnDestroy {
     return this.featuresNormal;
   }
 
-  ctaLabel(plan: Plan): string {
-    if (this.keepsLegacyPrice && plan.slug === 'basico') {
-      return 'Renovar mi plan actual';
+  get founderCta(): string {
+    if (this.loggedIn && !this.billingEnabled) {
+      return 'Renovar por WhatsApp';
     }
+    return 'Renovar plan Fundador';
+  }
+
+  get canRenewFounder(): boolean {
+    return this.plansReady && !this.checkoutLoading;
+  }
+
+  onFounderSelect(): void {
+    if (!this.canRenewFounder) return;
+    if (!this.billingEnabled) {
+      window.open(
+        whatsappUrl(
+          `Hola, quiero renovar el plan Fundador de Omitel (${this.formatCop(this.founderCycle.charge)}).${this.userEmail ? ' Mi cuenta es ' + this.userEmail + '.' : ''} ¿Cómo pago?`,
+        ),
+        '_blank',
+        'noopener',
+      );
+      return;
+    }
+    this.startFounderOrder();
+  }
+
+  ctaLabel(plan: Plan): string {
     if (this.subscription?.is_paid && this.subscription.plan.slug === plan.slug) {
       return 'Plan activo';
     }
@@ -590,6 +609,32 @@ export class PricingComponent implements OnInit, OnDestroy {
     }
   }
 
+  private startFounderOrder(): void {
+    if (!this.plansReady) {
+      this.checkoutError = 'Los planes se están actualizando. Intenta de nuevo en un momento.';
+      return;
+    }
+    this.checkoutError = '';
+    this.checkoutSuccess = '';
+    this.checkoutLoading = true;
+    const slug = this.subscription?.plan?.slug === 'actual' ? 'actual' : 'fundador';
+    this.activePlanSlug = 'fundador';
+    this.billing.createOrder(this.offerConcept(), slug).subscribe({
+      next: (session) => {
+        void this.openPayment(session).catch((err: Error) => {
+          this.checkoutLoading = false;
+          this.activePlanSlug = null;
+          this.checkoutError = err.message || 'No pudimos abrir el pago. Intenta de nuevo.';
+        });
+      },
+      error: (err) => {
+        this.checkoutLoading = false;
+        this.activePlanSlug = null;
+        this.checkoutError = err?.error?.detail || 'No pudimos iniciar el pago. Intenta de nuevo.';
+      },
+    });
+  }
+
   private startPlanOrder(plan: Plan): void {
     if (!this.plansReady) {
       this.checkoutError = 'Los planes se están actualizando. Intenta de nuevo en un momento.';
@@ -599,8 +644,7 @@ export class PricingComponent implements OnInit, OnDestroy {
     this.checkoutSuccess = '';
     this.checkoutLoading = true;
     this.activePlanSlug = plan.slug;
-    const slug = this.keepsLegacyPrice && plan.slug === 'basico' ? 'actual' : plan.slug;
-    this.billing.createOrder(this.offerConcept(), slug).subscribe({
+    this.billing.createOrder(this.offerConcept(), plan.slug).subscribe({
       next: (session) => {
         void this.openPayment(session).catch((err: Error) => {
           this.checkoutLoading = false;

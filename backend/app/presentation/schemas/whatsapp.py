@@ -189,7 +189,7 @@ class ConversationAiUpdate(BaseModel):
 
 
 class ConversationInterestUpdate(BaseModel):
-    interest_status: Optional[Literal["interested", "not_interested"]] = None
+    interest_status: Optional[Literal["interested", "not_interested", "paid"]] = None
 
 
 class ConversationNotesUpdate(BaseModel):

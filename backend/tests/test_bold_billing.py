@@ -144,7 +144,7 @@ def test_legacy_clients_keep_the_previous_plan_price(client, monkeypatch):
     with SessionLocal() as db:
         user = db.query(User).filter(User.email == email).one()
         tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).one()
-        legacy = get_plan_by_slug(db, "actual")
+        legacy = get_plan_by_slug(db, "fundador")
         assert legacy is not None
         sub = db.query(Subscription).filter(Subscription.tenant_id == tenant.id).one()
         sub.plan_id = legacy.id
@@ -152,12 +152,12 @@ def test_legacy_clients_keep_the_previous_plan_price(client, monkeypatch):
         db.commit()
 
     summary = client.get("/api/v1/subscriptions/me", headers=headers).json()
-    assert summary["plan"]["slug"] == "actual"
+    assert summary["plan"]["slug"] == "fundador"
     assert summary["plan"]["price_cop"] == 200_000
     order = client.post("/api/v1/billing/orders", headers=headers, json={"concept": "subscription_monthly"})
     assert order.status_code == 200, order.text
     assert order.json()["amount_cop"] == 200_000
-    checkout = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "actual"})
+    checkout = client.post("/api/v1/billing/checkout", headers=headers, json={"plan_slug": "fundador"})
     assert checkout.status_code == 200, checkout.text
     assert checkout.json()["amount_cop"] == 200_000
     basico = client.post(

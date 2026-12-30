@@ -92,6 +92,10 @@ _FILE_ROUTES = (
     (re.compile(r"^/api/v1/conversations/[^/]+/messages/image$"), 5, "La foto puede pesar hasta 5 MB."),
     (re.compile(r"^/api/v1/conversations/[^/]+/messages/file$"), 16, f"El archivo puede pesar hasta 16 MB. {_COMPRESS_PDF}"),
     (re.compile(r"^/api/v1/conversations/[^/]+/messages/audio$"), 10, "La nota de voz es muy larga."),
+    (re.compile(r"^/api/v1/outbound/try-ai/media$"), 16, "El archivo puede pesar hasta 16 MB."),
+    (re.compile(r"^/api/v1/sales-documents/files$"), 8, "El archivo puede pesar hasta 8 MB."),
+    (re.compile(r"^/api/v1/sales-documents/profiles/from-photo$"), 8, "La foto puede pesar hasta 8 MB."),
+    (re.compile(r"^/api/v1/sales-documents/profiles/from-sheet$"), 8, "El Excel puede pesar hasta 8 MB."),
 )
 
 

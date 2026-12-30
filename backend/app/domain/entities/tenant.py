@@ -184,6 +184,19 @@ class TenantProfile(Base):
     google_sheets_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     google_sheets_last_error: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
     google_sheets_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Buzón de la empresa. El correo de una venta cerrada sale de aquí, no de Omitel.
+    mail_provider: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
+    mail_from: Mapped[str] = mapped_column(String(180), nullable=False, default="", server_default="")
+    mail_username: Mapped[str] = mapped_column(String(180), nullable=False, default="", server_default="")
+    mail_host: Mapped[str] = mapped_column(String(180), nullable=False, default="", server_default="")
+    mail_port: Mapped[int] = mapped_column(nullable=False, default=587, server_default="587")
+    mail_password: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # manual = una persona lo envía · ai = sale solo cuando se cierra la venta
+    mail_mode: Mapped[str] = mapped_column(String(12), nullable=False, default="manual", server_default="manual")
+    mail_recipients: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    mail_last_error: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
     # Lo que vale en promedio un servicio o venta: convierte las citas de la IA en plata.
     avg_ticket_cop: Mapped[Optional[int]] = mapped_column(nullable=True)
     # Mes ("2026-09") del último resumen de resultados enviado al dueño.

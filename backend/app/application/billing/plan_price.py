@@ -1,4 +1,4 @@
-"""Precio del plan. Los 3 clientes actuales siguen en $200.000 al renovar su plan."""
+"""Precio del plan. Fundador se renueva en $200.000."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -13,7 +13,8 @@ from app.domain.entities.enums import UserRole
 
 LEGACY_MONTHLY_COP = 200_000
 PUBLIC_MONTHLY_COP = 300_000
-LEGACY_PLAN_SLUG = "actual"
+LEGACY_PLAN_SLUG = "fundador"
+LEGACY_PLAN_SLUGS = {"fundador", "actual"}
 PUBLIC_PLAN_SLUGS = ("basico", "pro", "escala")
 
 
@@ -39,12 +40,12 @@ def is_legacy_price_email(email: str) -> bool:
 def is_legacy_plan(plan: Plan | None) -> bool:
     if plan is None:
         return False
-    return plan.id == DEFAULT_PLAN_ID or (plan.slug or "") == LEGACY_PLAN_SLUG
+    return plan.id == DEFAULT_PLAN_ID or (plan.slug or "") in LEGACY_PLAN_SLUGS
 
 
 def monthly_price_cop(email: str, plan: Plan | None = None) -> int:
     public = int(plan.price_cop) if plan is not None and plan.price_cop else PUBLIC_MONTHLY_COP
-    if is_legacy_price_email(email) and is_legacy_plan(plan):
+    if is_legacy_plan(plan):
         return LEGACY_MONTHLY_COP
     return public
 
