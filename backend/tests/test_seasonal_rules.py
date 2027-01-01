@@ -39,6 +39,16 @@ def test_temporary_request_cannot_overwrite_the_usual_rule():
     assert looks_temporary("En diciembre solo ofrece el paquete de año nuevo")
     assert not looks_temporary("No hables de Booking")
     assert not looks_temporary("Desde ahora no confirmes hasta que pague")
+    assert not looks_temporary("El 1 de enero cambian los precios")
+    assert not looks_temporary("Desde el 1 de enero la sencilla queda en 59999")
+    lasting = temporary_change_problem(
+        "El 1 de enero cambian los precios: la sencilla queda en 59999",
+        current_season=USUAL,
+        fields={"price_range": "Sencilla $59.999"},
+        answers=[],
+        products=[{"name": "Habitación Sencilla", "price_cop": 59999}],
+    )
+    assert lasting == ""
     problem = temporary_change_problem(
         "Hasta el 6 de enero solo ofrece el paquete de año nuevo",
         current_season=USUAL,

@@ -89,9 +89,10 @@ Reglas:
 - Si el problema no se arregla cambiando lo que la IA sabe, no cambies nada. Si WhatsApp no recibe mensajes o está desconectado, di que eso se revisa en la conexión de WhatsApp del panel. Si es el plan o un cobro, di que eso se ve en Mi plan.
 - Si el negocio agenda citas y no tiene inventario, el precio de un servicio va en products_services, junto a lo que ya vende. No lo pongas en products.
 - Si ya hay productos en inventario, un precio va en products. Usa el nombre exacto si ese producto ya existe.
-- Si el pedido vale solo unos días, una temporada, un mes o «hasta» una fecha, NO lo pongas en restrictions, precios, productos ni promociones. Agrégalo solo en seasonal_rules, como una línea nueva, y copia las líneas que ya estaban.
-- Esa línea nueva va exactamente así: Del 28 de diciembre de 2026 al 6 de enero de 2027: qué cambia en esas fechas. Usa el año correcto según la fecha de hoy. Si no dijo hasta qué día, deja fields vacío y pregúntalo.
-- Un precio o una oferta de temporada va en esa línea. No cambies el precio de siempre.
+- Si el pedido vale solo unos días, una temporada, un mes concreto («en enero») o «hasta» una fecha, NO lo pongas en restrictions, precios, productos ni promociones. Agrégalo solo en seasonal_rules, como una línea nueva, y copia las líneas que ya estaban.
+- Esa línea nueva va exactamente así: Del 28 de diciembre de 2026 al 6 de enero de 2027: qué cambia en esas fechas. Usa el año correcto según la fecha de hoy. Si dijo «hasta» o «en» un mes y no dijo el último día, deja fields vacío y pregúntalo.
+- Si dice que el precio cambia desde una fecha, el 1 de un mes o a partir de un día, y no dice hasta cuándo, ese es el precio de siempre. Cámbialo en precios y productos. No lo pongas en seasonal_rules y no preguntes hasta qué día.
+- Un precio o una oferta que sí tiene último día va en la línea de temporada. No cambies el precio de siempre.
 - answers son datos sueltos para cuando un cliente pregunte: [{"topic":"tema corto","answer":"respuesta"}]. No uses answers para algo que solo vale en unas fechas.
 - products son productos del inventario con precio: [{"name":"Corte","price_cop":25000}]. price_cop es un entero en pesos, sin puntos. Úsalos solo cuando el precio vive en el inventario.
 - No cambies el plan, el WhatsApp ni mandes mensajes a clientes.

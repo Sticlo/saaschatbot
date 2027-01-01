@@ -24,8 +24,10 @@ _SPOKEN = re.compile(
 )
 _TEMPORARY = re.compile(
     rf"\b(temporada|navidad|a[nñ]o nuevo|semana santa|vacaciones|"
-    rf"esta semana|este mes|este fin de semana|fin de a[nñ]o|{_MONTH_WORDS})\b"
-    rf"|\b(desde|hasta)\s+(el\s+)?(\d{{1,2}}\b|{_MONTH_WORDS}|\d{{4}}-\d{{2}}-\d{{2}})",
+    rf"esta semana|este mes|este fin de semana|fin de a[nñ]o)\b"
+    rf"|\bhasta\b"
+    rf"|\b(en|durante)\s+({_MONTH_WORDS})\b"
+    rf"|\bdel\s+\d{{1,2}}(?:\s+de\s+(?:{_MONTH_WORDS}))?.{{0,40}}\bal\b",
     re.IGNORECASE,
 )
 _KEEP_FOREVER = re.compile(
