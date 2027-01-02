@@ -70,7 +70,9 @@ def ensure_transcript(
         log.warning("Gemini no procesó %s msg=%s: %s", kind, message.id, exc)
         return None
 
-    message.transcript = text[:4000]
+    from app.application.ai.prompt_guard import visible_text
+
+    message.transcript = visible_text(text)[:4000]
     db.flush()
     publish_message_event(tenant, conversation, message, event_type="message.updated")
     log.info("%s procesada conv=%s msg=%s chars=%s", kind, conversation.id, message.id, len(text))

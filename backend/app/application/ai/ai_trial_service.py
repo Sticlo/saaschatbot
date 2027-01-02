@@ -169,7 +169,11 @@ def try_reply(
     )
     reply = without_repeated_file(reply, plan, client_text)
 
-    trial_text = without_copied_file_marker(without_internal_refs(without_wait_promise(reply.message), products))
+    from app.application.ai.prompt_guard import guard_outbound
+
+    trial_text = guard_outbound(
+        without_copied_file_marker(without_internal_refs(without_wait_promise(reply.message), products))
+    )
     if not trial_text and reply.shortcut_id:
         trial_text = "Aquí te lo comparto."
     result = TrialReply(reply=trial_text)

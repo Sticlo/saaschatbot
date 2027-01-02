@@ -79,7 +79,9 @@ def _plain(text: str) -> str:
 
 
 def _body(message: object) -> str:
-    return str(getattr(message, "transcript", None) or getattr(message, "body", None) or "")
+    from app.application.ai.prompt_guard import visible_text
+
+    return visible_text(getattr(message, "transcript", None) or getattr(message, "body", None) or "")
 
 
 def _field(profile: object, key: str) -> str:

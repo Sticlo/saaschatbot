@@ -27,8 +27,10 @@ def team_style_block(samples: Sequence[str]) -> str:
     """Mensajes que el equipo escribió a mano: la IA copia su carisma en vez de un tono genérico."""
     picked: list[str] = []
     for text in samples:
-        clean = (text or "").strip()
-        if clean and clean not in picked:
+        from app.application.ai.prompt_guard import looks_like_jailbreak, visible_text
+
+        clean = visible_text(text)
+        if clean and clean not in picked and not looks_like_jailbreak(clean):
             picked.append(clean[:_TEAM_STYLE_MAX_CHARS])
         if len(picked) >= TEAM_STYLE_SAMPLES:
             break

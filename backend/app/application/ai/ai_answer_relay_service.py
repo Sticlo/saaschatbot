@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.application.ai.ai_auto_enable_service import owner_messages
 from app.application.ai.ai_conversation_service import SAFETY_RULES, build_system_prompt, date_context, format_history
 from app.application.ai.ai_followup_service import _clean
+from app.application.ai.prompt_guard import mark_customer_turns, visible_text
 from app.domain.entities import AiQuestion, Conversation, Message, Tenant
 from app.domain.entities.enums import ConversationInterest, MessageDirection, MessageSource, WhatsAppStatus
 from app.infrastructure.ai.ai_text_provider import chat_completion
@@ -78,8 +79,15 @@ def compose_relay(tenant: Tenant, conversation: Conversation, history: list[Mess
     system = build_system_prompt(tenant, tenant.profile)
     messages = [
         {"role": "system", "content": system + date_context() + SAFETY_RULES},
-        *format_history(history, limit=HISTORY_TURNS),
-        {"role": "system", "content": RELAY_INSTRUCTION.format(topic=row.topic, answer=row.answer, skip=SKIP)},
+        *mark_customer_turns(format_history(history, limit=HISTORY_TURNS)),
+        {
+            "role": "system",
+            "content": RELAY_INSTRUCTION.format(
+                topic=visible_text(row.topic),
+                answer=visible_text(row.answer),
+                skip=SKIP,
+            ),
+        },
     ]
     return _clean(chat_completion(messages, temperature=0.4, max_tokens=220))
 

@@ -31,11 +31,15 @@ class TrialMedia:
 
 
 def _caption(text: str) -> str:
-    return " ".join((text or "").split())[:1000]
+    from app.application.ai.prompt_guard import visible_text
+
+    return " ".join(visible_text(text).split())[:1000]
 
 
 def _join(heard: str, caption: str) -> str:
-    return " ".join(part for part in (heard, caption) if part).strip()
+    from app.application.ai.prompt_guard import visible_text
+
+    return " ".join(visible_text(part) for part in (heard, caption) if visible_text(part)).strip()
 
 
 def _sniff(data: bytes, filename: str) -> tuple[str, str]:

@@ -224,6 +224,13 @@ def _clean(raw: str) -> Optional[str]:
     text = text.strip().strip('"«»“”').strip()
     if not text or text.rstrip(".! ").upper() == SKIP:
         return None
+    from app.application.ai.prompt_guard import guard_outbound, reply_looks_injected
+
+    if reply_looks_injected(text):
+        return None
+    text = guard_outbound(text)
+    if not text or text.rstrip(".! ").upper() == SKIP:
+        return None
     return text
 
 
@@ -234,12 +241,16 @@ def generate_followup(tenant: Tenant, conversation: Conversation, history: list[
         system = build_qualify_system_prompt(tenant, profile)
     else:
         system = build_system_prompt(tenant, profile)
-    name = conversation.contact_name or ""
-    if name and not name.startswith("+"):
+    from app.application.ai.prompt_guard import safe_contact_name
+
+    name = safe_contact_name(conversation.contact_name)
+    if name:
         system += f"\n\nNombre del contacto: {name}"
+    from app.application.ai.prompt_guard import mark_customer_turns
+
     messages = [
         {"role": "system", "content": system + SALES_PLAYBOOK + date_context() + SAFETY_RULES},
-        *format_history(history, limit=HISTORY_TURNS),
+        *mark_customer_turns(format_history(history, limit=HISTORY_TURNS)),
         {
             "role": "system",
             "content": FOLLOWUP_INSTRUCTION.format(skip=SKIP),

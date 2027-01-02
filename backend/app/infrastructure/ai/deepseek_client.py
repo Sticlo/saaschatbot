@@ -6,6 +6,7 @@ from typing import Any, Callable, Optional
 
 import httpx
 
+from app.application.ai.prompt_guard import wrap_tool_result
 from app.config import ALLOWED_DEEPSEEK_MODEL, settings
 
 log = logging.getLogger(__name__)
@@ -143,7 +144,9 @@ def chat_completion_with_tools(
             convo.append({
                 "role": "tool",
                 "tool_call_id": call.get("id"),
-                "content": run_tool(str(fn.get("name") or ""), args if isinstance(args, dict) else {}),
+                "content": wrap_tool_result(
+                    run_tool(str(fn.get("name") or ""), args if isinstance(args, dict) else {})
+                ),
             })
     raise DeepSeekError("DeepSeek no terminó de responder")
 

@@ -131,9 +131,11 @@ def relevant_rules(rules: Sequence[dict], asked_text: str, context_text: str = "
 def _turns(history: Sequence[Message]) -> tuple[str, str]:
     asked: list[str] = []
     rest = list(history)
+    from app.application.ai.prompt_guard import visible_text
+
     while rest and rest[-1].direction == MessageDirection.IN.value:
-        asked.insert(0, rest.pop().body or "")
-    context = " ".join((m.body or "") for m in rest[-CONTEXT_TURNS:])
+        asked.insert(0, visible_text(rest.pop().body))
+    context = " ".join(visible_text(m.body) for m in rest[-CONTEXT_TURNS:])
     return " ".join(asked), context
 
 

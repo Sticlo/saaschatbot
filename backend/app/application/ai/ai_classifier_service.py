@@ -5,6 +5,7 @@ import logging
 import re
 from typing import Any
 
+from app.application.ai.prompt_guard import wrap_customer_text
 from app.config import settings
 from app.infrastructure.ai.deepseek_client import DeepSeekError, chat_completion, is_configured
 
@@ -151,7 +152,7 @@ def _classify_with_llm(text: str, *, business_name: str = "") -> dict[str, Any]:
             {"role": "system", "content": CLASSIFIER_SYSTEM},
             {
                 "role": "user",
-                "content": f"Negocio: {business_name or 'sin nombre'}\nMensaje del contacto:\n{text}",
+                "content": f"Negocio: {business_name or 'sin nombre'}\n{wrap_customer_text(text)}",
             },
         ],
         model=settings.deepseek_classifier_model,
@@ -177,7 +178,15 @@ def is_personal_chat(lines: list[tuple[str, str]], *, business_name: str = "") -
     """lines: (fuente, texto) del más viejo al más nuevo. Ante cualquier error, no es personal."""
     if not is_configured() or not lines:
         return False
-    chat = "\n".join(f"{_SPEAKERS.get(source, 'Contacto')}: {text[:300]}" for source, text in lines if text)
+    from app.application.ai.prompt_guard import visible_text
+
+    chat = "\n".join(
+        f"{_SPEAKERS.get(source, 'Contacto')}: {visible_text(text)[:300]}"
+        for source, text in lines
+        if visible_text(text)
+    )
+    if not chat:
+        return False
     try:
         raw = chat_completion(
             [
@@ -196,7 +205,9 @@ def is_personal_chat(lines: list[tuple[str, str]], *, business_name: str = "") -
 
 def classify_inbound_message(text: str, *, business_name: str = "") -> dict[str, Any]:
     """Clasifica mensajes. Por defecto usa reglas locales (0 costo); LLM solo si está activado."""
-    cleaned = (text or "").strip()
+    from app.application.ai.prompt_guard import visible_text
+
+    cleaned = visible_text(text)
     if not cleaned:
         return {"category": "ruido", "reason": "empty"}
 

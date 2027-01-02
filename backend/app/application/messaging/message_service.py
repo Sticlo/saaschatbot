@@ -148,16 +148,19 @@ def media_caption(body: str) -> str:
 
 def text_for_ai(message) -> str:
     """Lo que la IA debe leer: transcripción del audio, descripción de la imagen + su texto, o el texto."""
-    body = message.body or ""
+    from app.application.ai.prompt_guard import visible_text
+
+    body = visible_text(message.body or "")
     media_type = _detect_media_type_from_body(body)
     if not media_type:
         return body
-    transcript = (message.transcript or "").strip()
+    transcript = visible_text(message.transcript or "")
     if media_type in ("audio", "ptt"):
         # Sin transcripción se deja el placeholder para que is_respondable_text lo ignore.
         return transcript or body
     described = f"(imagen: {transcript})" if transcript else ""
-    return " ".join(p for p in (described, media_caption(body)) if p) or body
+    caption = visible_text(media_caption(body))
+    return " ".join(p for p in (described, caption) if p) or body
 
 
 def is_reaction_only(body: str) -> bool:
